@@ -139,6 +139,12 @@ jobs:
           test -n "$signer"
           "$signer" verify --print-certs build/app/outputs/flutter-apk/app-release.apk > "$RUNNER_TEMP/apk-certificate.txt"
           if grep -q 'CN=Android Debug' "$RUNNER_TEMP/apk-certificate.txt"; then echo 'Debug certificates cannot be released'; exit 1; fi
+          expected_signer=8ef0da5c10e7cb895cca9dc6fddc8074c441bc2ba6a1db087a89faed77ddb058
+          actual_signer=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-certificate.txt")
+          test "$actual_signer" = "$expected_signer"
+          aapt="$(dirname "$signer")/aapt"
+          package_id=$("$aapt" dump badging build/app/outputs/flutter-apk/app-release.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          test "$package_id" = com.zzzzzzzzzyh.papertodo
           version=$(sed -n 's/^version: \([^+]*\).*/\1/p' pubspec.yaml)
           mkdir -p ../release
           cp build/app/outputs/flutter-apk/app-release.apk "../release/PaperTodo-android-v$version.apk"
@@ -202,12 +208,12 @@ jobs:
           if [ "$IS_PRERELEASE" = false ]; then latest=true; fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
-            gh release edit "$RELEASE_TAG" --title "PaperTodo $RELEASE_TAG" --notes-file release/RELEASE_NOTES.md --prerelease="$IS_PRERELEASE" --latest="$latest"
             while IFS= read -r name; do
               if [ "$name" != "$windows" ] && [ "$name" != "$android" ]; then
                 gh release delete-asset "$RELEASE_TAG" "$name" --yes
               fi
             done < <(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+            gh release edit "$RELEASE_TAG" --target "$GITHUB_SHA" --title "PaperTodo $RELEASE_TAG" --notes-file release/RELEASE_NOTES.md --prerelease="$IS_PRERELEASE" --draft=false --latest="$latest"
           else
             flags=()
             if [ "$IS_PRERELEASE" = true ]; then flags+=(--prerelease); fi
