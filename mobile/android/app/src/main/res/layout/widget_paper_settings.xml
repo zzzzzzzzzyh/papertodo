@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:minWidth="264dp" android:orientation="vertical" android:padding="16dp">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:labelFor="@+id/widget_settings_paper" android:text="@string/widget_choose" />
+        <Spinner android:id="@id/widget_settings_paper" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:minHeight="48dp" android:spinnerMode="dropdown" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:labelFor="@+id/widget_settings_palette"
+            android:text="@string/widget_palette" />
+        <Spinner android:id="@id/widget_settings_palette" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:minHeight="48dp" android:spinnerMode="dropdown" />
+        <TextView android:id="@+id/widget_settings_opacity_label" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="8dp"
+            android:labelFor="@+id/widget_settings_opacity" />
+        <SeekBar android:id="@id/widget_settings_opacity" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:minHeight="48dp" android:max="100" />
+        <TextView android:id="@+id/widget_settings_preview" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="4dp" android:gravity="center_vertical"
+            android:minHeight="72dp" android:padding="14dp" android:textSize="16sp" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="end" android:layout_marginTop="10dp">
+            <Button android:id="@+id/widget_settings_cancel" style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@android:string/cancel" />
+            <Button android:id="@+id/widget_settings_save" style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/widget_save" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

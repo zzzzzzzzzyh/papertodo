@@ -19,6 +19,15 @@ class PaperTodoWidget : AppWidgetProvider() {
         val choices = WidgetPaperPicker.choices(context)
         for (id in ids) {
             val views = RemoteViews(context.packageName, R.layout.paper_todo_widget)
+            val style = WidgetPaperPicker.appearance(context, id)
+            val colors = style.palette.resolve(context)
+            views.setInt(R.id.widget_surface, "setColorFilter", colors.surface)
+            views.setInt(R.id.widget_surface, "setImageAlpha", style.alpha)
+            views.setTextColor(R.id.widget_title, colors.text)
+            views.setTextColor(R.id.widget_preview, colors.text)
+            views.setTextColor(R.id.widget_empty, colors.secondary)
+            views.setTextColor(R.id.widget_refresh, colors.accent)
+            views.setInt(R.id.widget_choose, "setColorFilter", colors.accent)
             val adapter = Intent(context, PaperTodoWidgetService::class.java).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
                 .setData(Uri.parse("papertodo://widget/$id"))
             views.setRemoteAdapter(R.id.widget_list, adapter)
@@ -26,6 +35,7 @@ class PaperTodoWidget : AppWidgetProvider() {
             val open = PendingIntent.getActivity(context, id, Intent(context, MainActivity::class.java),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val picker = Intent(context, WidgetPaperPicker::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
             val choose = PendingIntent.getActivity(context, id, picker,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -103,9 +113,9 @@ class PaperTodoWidget : AppWidgetProvider() {
         }
         private const val TOGGLE = "com.papertodo.mobile.WIDGET_SET_DONE"
         private const val REFRESH = "com.papertodo.mobile.WIDGET_REFRESH"
-        fun refresh(context: Context) {
+        fun refresh(context: Context, widgets: IntArray? = null) {
             val manager = AppWidgetManager.getInstance(context)
-            val ids = manager.getAppWidgetIds(ComponentName(context, PaperTodoWidget::class.java))
+            val ids = widgets ?: manager.getAppWidgetIds(ComponentName(context, PaperTodoWidget::class.java))
             if (ids.isEmpty()) return
             PaperTodoWidget().onUpdate(context, manager, ids)
             manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
@@ -119,9 +129,11 @@ class PaperTodoWidgetService : RemoteViewsService() {
     internal class Factory(val context: Context, val widgetId: Int) : RemoteViewsFactory {
         data class Row(val paperId: String, val paperTitle: String, val id: String, val text: String, val done: Boolean)
         private var rows = listOf<Row>()
+        private var palette = WidgetPalette.PAPER
         override fun onCreate() { onDataSetChanged() }
         override fun onDataSetChanged() {
             val next = mutableListOf<Row>()
+            palette = WidgetPaperPicker.appearance(context, widgetId).palette.resolve(context)
             val selection = WidgetPaperPicker.selected(context, widgetId)
             val papers = CompanionCache.state(context).optJSONArray("papers")
             if (papers != null) for (p in 0 until papers.length()) {
@@ -141,6 +153,9 @@ class PaperTodoWidgetService : RemoteViewsService() {
             return RemoteViews(context.packageName, R.layout.paper_todo_widget_row).apply {
                 setViewVisibility(R.id.widget_row_title, if (row.paperTitle.isEmpty()) View.GONE else View.VISIBLE)
                 setTextViewText(R.id.widget_row_title, row.paperTitle)
+                setTextColor(R.id.widget_row_title, palette.secondary)
+                setTextColor(R.id.widget_row_text, if (row.done) palette.secondary else palette.text)
+                setTextColor(R.id.widget_row_check, palette.accent)
                 setTextViewText(R.id.widget_row_text, row.text)
                 setTextViewText(R.id.widget_row_check, if (row.done) "✓" else "○")
                 setInt(R.id.widget_row_text, "setPaintFlags", Paint.ANTI_ALIAS_FLAG or if (row.done) Paint.STRIKE_THRU_TEXT_FLAG else 0)

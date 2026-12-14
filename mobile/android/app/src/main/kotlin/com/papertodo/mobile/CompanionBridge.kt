@@ -102,10 +102,16 @@ object CompanionBridge {
     fun notifyActions(manualRefresh: Boolean) {
         for (channel in uiChannels.values) channel.invokeMethod("actionsChanged", manualRefresh)
     }
-    fun attach(context: Context, engine: FlutterEngine, ui: Boolean = false, widgetEdit: Boolean = false, completed: ((Boolean) -> Unit)? = null): () -> Unit {
+    fun attach(
+        context: Context,
+        engine: FlutterEngine,
+        openWidgetPicker: (() -> Unit)? = null,
+        widgetEdit: Boolean = false,
+        completed: ((Boolean) -> Unit)? = null
+    ): () -> Unit {
         val owner = UUID.randomUUID().toString()
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "com.papertodo.mobile/companion")
-        if (ui) uiChannels[owner] = channel
+        if (openWidgetPicker != null) uiChannels[owner] = channel
         channel.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
@@ -115,12 +121,12 @@ object CompanionBridge {
                     "storageRelease" -> { CompanionStorageGate.release(owner, call.arguments as String); result.success(null) }
                     "isWidgetEdit" -> result.success(widgetEdit)
                     "configureWidgets" -> {
-                        if (ui) {
-                            val intent = android.content.Intent(context, WidgetPaperPicker::class.java)
-                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(intent)
+                        if (openWidgetPicker == null) {
+                            result.notImplemented()
+                        } else {
+                            openWidgetPicker()
+                            result.success(null)
                         }
-                        result.success(null)
                     }
                     "pendingActions" -> result.success(CompanionCache.actions(context).toString())
                     "ackActions" -> { CompanionCache.acknowledge(context, (call.arguments as List<*>).filterIsInstance<String>().toSet()); result.success(null) }

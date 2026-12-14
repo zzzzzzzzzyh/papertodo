@@ -17,7 +17,11 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        cleanupCompanion = CompanionBridge.attach(applicationContext, flutterEngine, ui = true)
+        cleanupCompanion = CompanionBridge.attach(
+            applicationContext,
+            flutterEngine,
+            openWidgetPicker = { startActivity(Intent(this, WidgetPaperPicker::class.java)) }
+        )
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.papertodo.mobile/backup").setMethodCallHandler { call, result ->
             if (transferResult != null) { result.error("busy", "A file transfer is already open", null); return@setMethodCallHandler }
             when (call.method) {

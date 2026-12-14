@@ -35,6 +35,44 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  testWidgets('Compact mode searches paper content and opens a focused detail view', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final file = File('${directory.path}/data.json');
+    final state = AppState(mobileViewMode: 'compact', papers: [
+      PaperData(id: 'note', title: '项目记录', type: 'note', content: '验收会议摘录'),
+      PaperData(id: 'todo', title: '购物计划', items: [PaperItem(id: 'item', text: '购买牛奶')]),
+    ]);
+    await tester.runAsync(() => file.writeAsString(jsonEncode(state.toJson())));
+    await tester.pumpWidget(const PaperTodoApp());
+    await finishLoading(tester);
+    expect(find.byType(Checkbox), findsNothing);
+    await tester.enterText(find.byType(TextField), '会议');
+    await tester.pumpAndSettle();
+    expect(find.text('购物计划'), findsNothing);
+    await tester.tap(find.text('项目记录'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('编辑笔记'), findsOneWidget);
+    expect(find.text('验收会议摘录'), findsOneWidget);
+    await tester.tap(find.byTooltip('编辑笔记'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller?.text, '会议');
+    await tester.tap(find.byTooltip('清除搜索'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('购物计划'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Checkbox), findsOneWidget);
+    await tester.tap(find.text('购买牛奶'));
+    await tester.pumpAndSettle();
+    expect(find.text('编辑待办内容'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Android sync settings expose both configured intervals', (tester) async {
     final state = AppState(syncEnabled: true, syncIntervalSeconds: 90, syncBackgroundMinutes: 45);
     await tester.pumpWidget(MaterialApp(home: SettingsScreen(state: state)));

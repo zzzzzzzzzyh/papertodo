@@ -228,7 +228,7 @@ class AppState {
   String syncCustomToken;
   int lastSyncTimeUtc;
   String lastSyncStatus;
-  String mobileViewMode; // 'bookmark' or 'flow'
+  String mobileViewMode; // 'bookmark', 'flow' or 'compact'
   bool notificationsEnabled;
   int notificationLeadMinutes;
   bool notifyOverdue;

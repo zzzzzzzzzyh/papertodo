@@ -3,6 +3,17 @@
     <string name="widget_refresh">刷新组件</string><string name="widget_complete">标记完成</string><string name="widget_undo">取消完成</string>
     <string name="reminder_channel">待办与到期提醒</string><string name="reminder_overdue">待办已逾期</string><string name="reminder_upcoming">待办即将到期</string>
     <color name="widget_surface">#FFFFFFFF</color><color name="widget_text">#FF222222</color><color name="widget_secondary">#FF5F6368</color>
+    <string name="widget_settings">小组件设置</string>
+    <string name="widget_palette">配色</string>
+    <string name="widget_palette_system">跟随系统</string>
+    <string name="widget_palette_paper">纸白</string>
+    <string name="widget_palette_sand">暖沙</string>
+    <string name="widget_palette_mint">薄荷</string>
+    <string name="widget_palette_blue">淡蓝</string>
+    <string name="widget_palette_dark">深色</string>
+    <string name="widget_opacity_value">背景不透明度 %1$d%%</string>
+    <string name="widget_preview_label">预览 · %1$s</string>
+    <string name="widget_save">保存</string>
     <string name="widget_choose">切换关联纸片</string>
     <string name="widget_pick_instance">选择桌面组件</string>
     <string name="widget_instance">组件 %1$d · %2$s</string>

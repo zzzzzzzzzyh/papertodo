@@ -98,6 +98,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   bool _isLoading = true;
   bool _isSyncing = false;
   String? _selectedPaperId;
+  String? _compactPaperId;
+  final _paperSearch = TextEditingController();
   Timer? _notificationTimer;
   Timer? _debounceSyncTimer;
   Timer? _pullTimer;
@@ -133,6 +135,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   @override
   void dispose() {
     _tabController.dispose();
+    _paperSearch.dispose();
     _notificationTimer?.cancel();
     _debounceSyncTimer?.cancel();
     _pullTimer?.cancel();
@@ -311,6 +314,11 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     }
 
     final isBookmarkMode = _state.mobileViewMode == 'bookmark';
+    final isCompact = _state.mobileViewMode == 'compact';
+    if (isCompact && _compactPaperId != null) {
+      final paper = _state.papers.where((p) => p.id == _compactPaperId && !p.isDeleted).firstOrNull;
+      if (paper != null) return _buildCompactDetail(paper);
+    }
 
     return Scaffold(
       backgroundColor: MiuixColors.background,
@@ -380,7 +388,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             padding: const EdgeInsets.all(3),
             decoration: BoxDecoration(
-              color: const Color(0xFFEBEBF0),
+              color: isCompact ? Colors.transparent : const Color(0xFFEBEBF0),
               borderRadius: BorderRadius.circular(14),
             ),
             child: TabBar(
@@ -388,7 +396,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
               dividerColor: Colors.transparent,
               indicatorSize: TabBarIndicatorSize.tab,
               indicator: BoxDecoration(
-                color: Colors.white,
+                color: isCompact ? MiuixColors.primaryContainer : Colors.white,
                 borderRadius: BorderRadius.circular(11),
                 boxShadow: [
                   BoxShadow(
@@ -411,12 +419,19 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
           ),
         ),
       ),
-      body: TabBarView(
-        controller: _tabController,
+      body: Column(
         children: [
-          _buildContent(null),
-          _buildContent('todo'),
-          _buildContent('note'),
+          if (isCompact) _buildCompactSearch(),
+          Expanded(
+            child: TabBarView(
+              controller: _tabController,
+              children: [
+                _buildContent(null),
+                _buildContent('todo'),
+                _buildContent('note'),
+              ],
+            ),
+          ),
         ],
       ),
       floatingActionButton: FloatingActionButton(
@@ -431,6 +446,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   }
 
   Widget _buildContent(String? filterType) {
+    if (_state.mobileViewMode == 'compact') return _buildCompactList(filterType);
     if (_state.mobileViewMode == 'bookmark') {
       return _buildPaperBookmarkView(filterType);
     } else {
@@ -520,7 +536,12 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
                     return InkWell(
                       key: ValueKey(p.id),
-                      onTap: _state.mobileViewMode != 'bookmark' ? null : () {
+                      onTap: _state.mobileViewMode == 'flow' ? null : () {
+                        if (_state.mobileViewMode == 'compact') {
+                          Navigator.pop(ctx);
+                          _openCompactPaper(p);
+                          return;
+                        }
                         setState(() => _selectedPaperId = p.id);
                         if (_tabController.index != 0) _tabController.animateTo(0);
                         Navigator.pop(ctx);
@@ -748,6 +769,163 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         final paper = papers[index];
         return _buildPaperCard(paper);
       },
+    );
+  }
+
+  String _paperTitle(PaperData paper) =>
+      paper.title.trim().isEmpty ? (paper.type == 'todo' ? '待办清单' : '便签') : paper.title;
+
+  void _openCompactPaper(PaperData paper) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _compactPaperId = paper.id);
+  }
+
+  Widget _buildCompactSearch() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
+      child: TextField(
+        controller: _paperSearch,
+        onChanged: (_) => setState(() {}),
+        textInputAction: TextInputAction.search,
+        decoration: InputDecoration(
+          hintText: '搜索纸片和内容',
+          prefixIcon: const Icon(Icons.search_rounded),
+          isDense: true,
+          filled: true,
+          fillColor: MiuixColors.card,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+          suffixIcon: _paperSearch.text.isEmpty ? null : IconButton(
+            tooltip: '清除搜索',
+            icon: const Icon(Icons.close_rounded),
+            onPressed: () => setState(_paperSearch.clear),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCompactList(String? filterType) {
+    final query = _paperSearch.text.trim().toLowerCase();
+    bool matches(String value) => value.toLowerCase().contains(query);
+    final papers = _state.orderedPapers.where((paper) {
+      if (paper.isDeleted || (filterType != null && paper.type != filterType)) return false;
+      return query.isEmpty || matches(paper.title) ||
+          (paper.type == 'note' ? matches(paper.content) : paper.items.any((item) =>
+              !item.isDeleted && (matches(item.text) || item.todoExtraColumns.any(matches))));
+    }).toList();
+
+    if (papers.isEmpty) {
+      return Center(child: Text(query.isEmpty ? '暂无纸片' : '没有找到匹配的纸片',
+          style: const TextStyle(color: MiuixColors.textSecondary)));
+    }
+
+    return ListView.separated(
+      key: PageStorageKey('compact-papers-${filterType ?? 'all'}'),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: const EdgeInsets.fromLTRB(18, 4, 18, 88),
+      itemCount: papers.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, index) {
+        final paper = papers[index];
+        final isTodo = paper.type == 'todo';
+        final pending = isTodo ? paper.items.where((item) => !item.isDeleted && !item.done).toList() : <PaperItem>[];
+        final summary = isTodo
+            ? (pending.isEmpty ? '没有未完成待办' : pending.take(2).map((item) => item.text).join(' · '))
+            : (paper.content.trim().isEmpty ? '（空笔记）' : paper.content.trim());
+        final date = paper.updatedAt > 0
+            ? DateFormat('M月d日').format(DateTime.fromMillisecondsSinceEpoch(paper.updatedAt))
+            : '';
+        final metadata = [isTodo ? '${pending.length} 项待办' : '笔记', if (date.isNotEmpty) date].join(' · ');
+        return Material(
+          key: ValueKey('compact-${paper.id}'),
+          color: MiuixColors.card,
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => _openCompactPaper(paper),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3, right: 12),
+                    child: Icon(isTodo ? Icons.check_box_outlined : Icons.notes_rounded,
+                        size: 19, color: MiuixColors.primary),
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(_paperTitle(paper), maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: MiuixColors.textPrimary)),
+                        const SizedBox(height: 4),
+                        Text(summary, maxLines: 2, overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 14, height: 1.4, color: MiuixColors.textSecondary)),
+                        const SizedBox(height: 8),
+                        Text(metadata, style: const TextStyle(fontSize: 12, color: MiuixColors.textSecondary)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildCompactDetail(PaperData paper) {
+    final isTodo = paper.type == 'todo';
+    final items = paper.items.where((item) => !item.isDeleted).toList();
+    void close() => setState(() => _compactPaperId = null);
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) { if (!didPop) close(); },
+      child: Scaffold(
+        backgroundColor: MiuixColors.card,
+        appBar: AppBar(
+          backgroundColor: MiuixColors.card,
+          leading: BackButton(onPressed: close),
+          actions: [
+            if (!isTodo)
+              IconButton(tooltip: '编辑笔记', icon: const Icon(Icons.edit_outlined),
+                  onPressed: () => _editNoteContent(paper)),
+            PopupMenuButton<String>(
+              onSelected: (_) => _deletePaper(paper),
+              itemBuilder: (_) => const [PopupMenuItem(value: 'delete', child: Text('删除纸片'))],
+            ),
+          ],
+        ),
+        body: ListView.builder(
+          key: ValueKey('compact-detail-${paper.id}'),
+          padding: const EdgeInsets.fromLTRB(22, 16, 22, 32),
+          itemCount: isTodo ? items.length + 2 : 2,
+          itemBuilder: (_, index) {
+            if (index == 0) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 18),
+                child: Text(_paperTitle(paper),
+                    style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w700, color: MiuixColors.textPrimary)),
+              );
+            }
+            if (!isTodo) {
+              return InkWell(
+                onTap: () => _editNoteContent(paper),
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 32),
+                  child: Text(paper.content.isEmpty ? '点按添加笔记正文' : paper.content,
+                      style: const TextStyle(fontSize: 17, height: 1.7, color: MiuixColors.textPrimary)),
+                ),
+              );
+            }
+            if (index > items.length) return _buildFastAppendRow(paper);
+            return _buildTodoRow(paper, items[index - 1]);
+          },
+        ),
+      ),
     );
   }
 
@@ -1640,6 +1818,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
               setState(() {
                 _state.papers.removeWhere((p) => p.id == paper.id);
                 _state.recordDeletedPaper(paper.id);
+                if (_compactPaperId == paper.id) _compactPaperId = null;
               });
               _saveAndNotify();
             },
@@ -1651,11 +1830,11 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   }
 
   void _editNoteContent(PaperData paper) {
-    final textController = TextEditingController(text: paper.content);
+    var draft = paper.content;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => Padding(
+      builder: (ctx) => SingleChildScrollView(
         padding: EdgeInsets.only(
           bottom: MediaQuery.of(ctx).viewInsets.bottom,
           left: 16,
@@ -1669,16 +1848,19 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
+                Expanded(child: Text(
                   paper.title.isEmpty ? '编辑便签' : paper.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                ),
+                )),
                 IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
               ],
             ),
             const SizedBox(height: 8),
-            TextField(
-              controller: textController,
+            TextFormField(
+              initialValue: draft,
+              onChanged: (text) => draft = text,
               maxLines: 10,
               minLines: 4,
               decoration: const InputDecoration(
@@ -1693,11 +1875,13 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 foregroundColor: Colors.white,
               ),
               onPressed: () {
-                setState(() {
-                  paper.content = textController.text;
-                  paper.updatedAt = DateTime.now().millisecondsSinceEpoch;
-                });
                 Navigator.pop(ctx);
+                final live = _state.papers.where((p) => p.id == paper.id && !p.isDeleted).firstOrNull;
+                if (live == null || live.content == draft) return;
+                setState(() {
+                  live.content = draft;
+                  live.updatedAt = DateTime.now().millisecondsSinceEpoch;
+                });
                 _saveAndNotify();
               },
               child: const Text('保存'),
@@ -1711,7 +1895,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
   void _showCreatePaperDialog() {
     final titleController = TextEditingController();
-    String selectedType = 'todo';
+    String selectedType = _state.mobileViewMode == 'compact' && _tabController.index == 2 ? 'note' : 'todo';
 
     showDialog(
       context: context,
@@ -1751,11 +1935,13 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
               onPressed: () {
                 final title = titleController.text.trim();
                 setState(() {
-                  _state.papers.add(PaperData(
+                  final paper = PaperData(
                     paperOrder: _state.nextPaperOrder,
                     title: title,
                     type: selectedType,
-                  ));
+                  );
+                  _state.papers.add(paper);
+                  if (_state.mobileViewMode == 'compact') _compactPaperId = paper.id;
                 });
                 Navigator.pop(ctx);
                 _saveAndNotify();
@@ -1914,7 +2100,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: ListTile(
               leading: const Icon(Icons.widgets_outlined, color: MiuixColors.primary),
               title: const Text('桌面组件关联纸片'),
-              subtitle: const Text('显示全部待办，或单独关联一张待办纸片或笔记'),
+              subtitle: const Text('每个组件可单独选择纸片、配色和背景透明度'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () async {
                 try {
@@ -1969,7 +2155,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const Text('卡片浏览模式', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5, color: MiuixColors.textPrimary)),
                   const SizedBox(height: 6),
                   const Text(
-                    '书签导航：左上角书签按钮可随时展开目录快速跳转，单张便签沉浸翻页\n卡片列表流：垂直滑动浏览全部便签卡片',
+                    '书签用于逐张浏览，列表直接展开正文，简洁卡片点开后再编辑。',
                     style: TextStyle(fontSize: 12.5, color: MiuixColors.textSecondary, height: 1.4),
                   ),
                   const SizedBox(height: 12),
@@ -1977,12 +2163,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     segments: const [
                       ButtonSegment(
                         value: 'bookmark',
-                        label: Text('📑 书签导航'),
+                        label: Text('书签'),
                       ),
                       ButtonSegment(
                         value: 'flow',
-                        label: Text('📜 卡片列表流'),
+                        label: Text('列表'),
                       ),
+                      ButtonSegment(value: 'compact', label: Text('简洁卡片')),
                     ],
                     selected: {_mobileViewMode},
                     onSelectionChanged: (val) {
