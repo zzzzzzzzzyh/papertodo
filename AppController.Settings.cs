@@ -720,11 +720,18 @@ public sealed partial class AppController
         return CreateSegmentSelector(segments, TodoReminderScopes.Normalize(State.TodoReminderScope), SetTodoReminderScope);
     }
 
-    private UIElement CreateTodoReminderIntervalStepper()
+    private UIElement CreateTodoReminderIntervalStepper() =>
+        CreateIntervalEditor(State.TodoReminderIntervalValue, input =>
+        {
+            SetTodoReminderIntervalValue(input);
+            return State.TodoReminderIntervalValue;
+        }, nameof(CreateTodoReminderIntervalStepper));
+
+    private UIElement CreateIntervalEditor(int value, Func<int, int> commit, string controlName)
     {
         var textBox = new TextBox
         {
-            Text = State.TodoReminderIntervalValue.ToString(CultureInfo.InvariantCulture),
+            Text = value.ToString(CultureInfo.InvariantCulture),
             Foreground = TrayTextBrush,
             CaretBrush = TrayTextBrush,
             Background = Brushes.Transparent,
@@ -738,15 +745,15 @@ public sealed partial class AppController
             VerticalContentAlignment = VerticalAlignment.Center,
             Style = BuildSettingsTextBoxStyle()
         };
-        RegisterSettingsControl(textBox, nameof(CreateTodoReminderIntervalStepper));
+        RegisterSettingsControl(textBox, controlName);
 
         void Commit()
         {
-            var value = int.TryParse(textBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            var input = int.TryParse(textBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
                 ? parsed
-                : State.TodoReminderIntervalValue;
-            SetTodoReminderIntervalValue(value);
-            textBox.Text = State.TodoReminderIntervalValue.ToString(CultureInfo.InvariantCulture);
+                : value;
+            value = commit(input);
+            textBox.Text = value.ToString(CultureInfo.InvariantCulture);
             textBox.CaretIndex = textBox.Text.Length;
         }
 
@@ -762,7 +769,7 @@ public sealed partial class AppController
             }
             else if (e.Key == Key.Escape)
             {
-                textBox.Text = State.TodoReminderIntervalValue.ToString(CultureInfo.InvariantCulture);
+                textBox.Text = value.ToString(CultureInfo.InvariantCulture);
                 Keyboard.ClearFocus();
                 e.Handled = true;
             }
@@ -1557,6 +1564,32 @@ public sealed partial class AppController
 
         if (State.SyncEnabled)
         {
+            syncPanel.Children.Add(CreateSettingsCard(
+                SettingsToggle(Strings.Get("SyncOnOpen"), State.SyncOnOpen, () =>
+                {
+                    State.SyncOnOpen = !State.SyncOnOpen;
+                    SaveNow();
+                    RefreshSettingsWindowContent();
+                }),
+                SettingsToggle(Strings.Get("SyncOnChange"), State.SyncOnChange, () =>
+                {
+                    State.SyncOnChange = !State.SyncOnChange;
+                    if (!State.SyncOnChange) SyncWorker?.CancelPendingEditSync();
+                    SaveNow();
+                    RefreshSettingsWindowContent();
+                }),
+                SettingsFieldLabel(Strings.Get("SyncIntervalSeconds")),
+                CreateIntervalEditor(State.SyncIntervalSeconds, seconds =>
+                {
+                    seconds = Math.Clamp(seconds, 30, 3600);
+                    if (State.SyncIntervalSeconds != seconds)
+                    {
+                        State.SyncIntervalSeconds = seconds;
+                        SyncWorker?.RestartPeriodicTimer();
+                        SaveNow(notifySync: false);
+                    }
+                    return seconds;
+                }, "SyncIntervalSeconds")));
             syncPanel.Children.Add(SettingsSectionLabel(Strings.Get("SyncProvider")));
             syncPanel.Children.Add(CreateSettingsCard(
                 CreateSyncProviderSegmentSelector()

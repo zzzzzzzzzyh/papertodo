@@ -844,6 +844,11 @@
   <data name="SyncTitle" xml:space="preserve">
     <value>数据同步</value>
   </data>
+  <data name="SyncOnOpen" xml:space="preserve"><value>启动应用时同步</value></data>
+  <data name="SyncOnChange" xml:space="preserve"><value>修改内容后同步</value></data>
+  <data name="SyncIntervalSeconds" xml:space="preserve">
+    <value>定时同步间隔（秒，30–3600）</value>
+  </data>
   <data name="SyncEnabled" xml:space="preserve">
     <value>启用云同步</value>
   </data>
@@ -941,6 +946,8 @@
   <data name="OutlineNotes" xml:space="preserve"><value>笔记纸片</value></data>
   <data name="OutlineAddItem" xml:space="preserve"><value>新增待办</value></data>
   <data name="OutlineClearDone" xml:space="preserve"><value>清理已完成事项</value></data>
+  <data name="MovePaperUp" xml:space="preserve"><value>上移纸片</value></data>
+  <data name="MovePaperDown" xml:space="preserve"><value>下移纸片</value></data>
   <data name="OutlineDeletePaper" xml:space="preserve"><value>删除此纸片</value></data>
   <data name="OutlineDeleteTitle" xml:space="preserve"><value>确认删除</value></data>
   <data name="OutlineEmptyTodo" xml:space="preserve"><value>（空白待办）</value></data>

@@ -464,9 +464,8 @@ public sealed partial class AppController
             _trayMenu.Items.Add(TraySeparator());
             _trayMenu.Items.Add(TrayHeader(Strings.Get("TrayPapers")));
 
-            for (var index = 0; index < State.Papers.Count; index++)
+            foreach (var paper in PaperOrdering.Display(State.Papers))
             {
-                var paper = State.Papers[index];
                 _trayMenu.Items.Add(TrayPaperItem(paper));
             }
         }

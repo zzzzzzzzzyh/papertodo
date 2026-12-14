@@ -40,6 +40,15 @@ public static class SyncProtocol
             json["items"] = new JsonArray(paper.Items.OrderBy(i => i.Id, StringComparer.Ordinal).Select(i => (JsonNode)Item(i)).ToArray());
         return json;
     }
+    // Ordering and content have independent clocks, including for equal-time tie breaking.
+    public static JsonObject PaperContent(PaperData paper)
+    {
+        var content = Paper(paper, false);
+        content.Remove("paperOrder");
+        content.Remove("paperOrderUpdatedAt");
+        return content;
+    }
+
     private static void RemoveMissing(JsonObject json, HashSet<string>? fields)
     {
         if (fields == null) return;

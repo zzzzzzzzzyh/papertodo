@@ -27,6 +27,11 @@ class SyncJson {
     }
     return json;
   }
+  static Map<String, dynamic> paperContent(PaperData value) =>
+      paper(value, includeItems: false)
+        ..remove('paperOrder')
+        ..remove('paperOrderUpdatedAt');
+
   static String tombstoneKey(SyncTombstone t) => '${t.type}:${t.parentPaperId ?? ''}:${t.id}';
   static Map<String, dynamic> document(AppState state) {
     final papers = [...state.papers]..sort((a, b) => a.id.compareTo(b.id));
@@ -124,6 +129,8 @@ class SyncJson {
         return item;
       }).toList();
       target
+        ..paperOrder = incoming.paperOrder
+        ..paperOrderUpdatedAt = incoming.paperOrderUpdatedAt
         ..type = incoming.type
         ..title = incoming.title
         ..content = incoming.content
@@ -164,16 +171,33 @@ class DataMergeEngine {
     int max(int a, int b) => a > b ? a : b;
     final locals = {for (final p in local.papers) p.id: p};
     final remotes = {for (final p in remote.papers) p.id: p};
+    // Use a single tie-break for the entire ordering on both clients.
+    var preferRemoteOrder = false;
+    for (final id in locals.keys.where(remotes.containsKey).toList()..sort()) {
+      final a = locals[id]!;
+      final b = remotes[id]!;
+      if (a.paperOrder != null && b.paperOrder != null && a.paperOrder != b.paperOrder &&
+          a.paperOrderUpdatedAt == b.paperOrderUpdatedAt) {
+        preferRemoteOrder = b.paperOrder! < a.paperOrder!;
+        break;
+      }
+    }
     final papers = <PaperData>[];
     for (final id in {...locals.keys, ...remotes.keys}) {
       final a = locals[id];
       final b = remotes[id];
       if (deleted('paper', id, null, max(a?.updatedAt ?? 0, b?.updatedAt ?? 0))) continue;
       final fields = a != null && b != null
-          ? SyncJson.mergeFields(SyncJson.paper(a, includeItems: false),
-              SyncJson.paper(b, includeItems: false), a.updatedAt, b.updatedAt)
+          ? SyncJson.mergeFields(SyncJson.paperContent(a),
+              SyncJson.paperContent(b), a.updatedAt, b.updatedAt)
           : SyncJson.paper(a ?? b!, includeItems: false);
       final p = PaperData.fromJson({...SyncJson.cloneMap((a ?? b!).toJson()), ...fields});
+      if (a != null && b != null && b.paperOrder != null &&
+          (a.paperOrder == null || b.paperOrderUpdatedAt > a.paperOrderUpdatedAt ||
+              b.paperOrderUpdatedAt == a.paperOrderUpdatedAt && preferRemoteOrder)) {
+        p.paperOrder = b.paperOrder;
+        p.paperOrderUpdatedAt = b.paperOrderUpdatedAt;
+      }
       p.isDeleted = false;
       final ai = {for (final i in a?.items ?? <PaperItem>[]) i.id: i};
       final bi = {for (final i in b?.items ?? <PaperItem>[]) i.id: i};
@@ -216,7 +240,7 @@ class SyncChangeTracker {
     }
     return {
       for (final p in state.papers) ...{
-        'paper:${p.id}': (content: fingerprint(SyncJson.paper(p, includeItems: false)), time: p.updatedAt, parent: null),
+        'paper:${p.id}': (content: fingerprint(SyncJson.paperContent(p)), time: p.updatedAt, parent: null),
         for (final i in p.items)
           'item:${i.id}': (content: fingerprint(SyncJson.item(i)), time: i.updatedAt, parent: p.id),
       },

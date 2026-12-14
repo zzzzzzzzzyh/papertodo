@@ -130,7 +130,12 @@ func handleSync(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Could not read data", http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("ETag", revision(data))
+		tag := revision(data)
+		w.Header().Set("ETag", tag)
+		if r.Header.Get("If-None-Match") == tag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Write(data)
 

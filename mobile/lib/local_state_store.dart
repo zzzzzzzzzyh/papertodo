@@ -45,7 +45,7 @@ class LocalStateStore {
   AppState _decode(String text) {
     final json = Map<String, dynamic>.from(jsonDecode(text) as Map);
     SyncJson.validate(json);
-    return AppState.fromJson(json);
+    return AppState.fromJson(json)..initializePaperOrder();
   }
 
   Future<AppState?> _read() async {
@@ -77,7 +77,7 @@ class LocalStateStore {
   Future<AppState> load() => _transaction(() async {
     final state = await _read();
     if (state != null) return state;
-    final initial = AppState(papers: [PaperData(title: '我的待办', items: [
+    final initial = AppState(papers: [PaperData(paperOrder: 0, title: '我的待办', items: [
       PaperItem(text: '欢迎使用 PaperTodo 手机端'),
       PaperItem(text: '在设置中配置云同步，与电脑保持一致'),
     ])]);
@@ -110,7 +110,7 @@ class LocalStateStore {
 
   Future<AppState> restore(String contents) => _transaction(() async {
     // Only called after the user chooses a backup and confirms recovery.
-    final restored = SyncJson.parse(contents);
+    final restored = SyncJson.parse(contents)..initializePaperOrder();
     final stamp = DateTime.now().microsecondsSinceEpoch;
     if (await file.exists()) await file.copy('${file.path}.before-restore-$stamp.json');
     if (await backup.exists()) await backup.copy('${backup.path}.before-restore-$stamp.json');

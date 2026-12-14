@@ -839,7 +839,7 @@ public sealed partial class OutlineWindow : Window
         _treePanel.Children.Clear();
         _sidebarHeaderTitle.Text = _activeActivityTab == "papers" ? Strings.Get("OutlinePaperDocuments") : Strings.Get("OutlineStructure");
 
-        var papers = _controller.State.Papers.ToList();
+        var papers = PaperOrdering.Display(_controller.State.Papers);
         if (!string.IsNullOrEmpty(_searchFilter))
         {
             papers = papers.Where(p =>
@@ -873,9 +873,9 @@ public sealed partial class OutlineWindow : Window
             var completedTasks = todoPapers.Sum(p => p.Items.Count(i => i.Done));
             _treePanel.Children.Add(BuildSectionHeader(Strings.Get("OutlineTodoPapers"), $"{completedTasks}/{totalTasks}"));
 
-            foreach (var paper in todoPapers)
+            for (var i = 0; i < todoPapers.Count; i++)
             {
-                _treePanel.Children.Add(BuildPaperNode(paper));
+                _treePanel.Children.Add(BuildPaperNode(todoPapers, i));
             }
         }
 
@@ -884,9 +884,9 @@ public sealed partial class OutlineWindow : Window
         {
             _treePanel.Children.Add(BuildSectionHeader(Strings.Get("OutlineNotes"), Strings.Format("OutlineNoteCount", notePapers.Count)));
 
-            foreach (var paper in notePapers)
+            for (var i = 0; i < notePapers.Count; i++)
             {
-                _treePanel.Children.Add(BuildPaperNode(paper));
+                _treePanel.Children.Add(BuildPaperNode(notePapers, i));
             }
         }
 
@@ -935,8 +935,9 @@ public sealed partial class OutlineWindow : Window
         return panel;
     }
 
-    private UIElement BuildPaperNode(PaperData paper)
+    private UIElement BuildPaperNode(List<PaperData> group, int position)
     {
+        var paper = group[position];
         var isSelected = paper.Id == _selectedPaperId;
         var isCollapsed = _collapsedPaperIds.Contains(paper.Id);
 
@@ -1056,6 +1057,20 @@ public sealed partial class OutlineWindow : Window
 
         // SiYuan Right-click context menu on tree paper node
         var paperMenu = CreateSiYuanContextMenu();
+        void Move(int step)
+        {
+            // Swap only visible siblings so other types and filtered papers retain their slots.
+            var ordered = PaperOrdering.Display(_controller.State.Papers);
+            var from = ordered.IndexOf(paper);
+            var to = ordered.IndexOf(group[position + step]);
+            if (from < 0 || to < 0) return;
+            (ordered[from], ordered[to]) = (ordered[to], ordered[from]);
+            PaperOrdering.Commit(ordered);
+            _controller.SaveNow();
+            RefreshTree();
+        }
+        paperMenu.Items.Add(CreateSiYuanMenuItem(Strings.Get("MovePaperUp"), () => Move(-1), position > 0));
+        paperMenu.Items.Add(CreateSiYuanMenuItem(Strings.Get("MovePaperDown"), () => Move(1), position + 1 < group.Count));
         if (paper.Type == PaperTypes.Todo)
         {
             paperMenu.Items.Add(CreateSiYuanMenuItem(Strings.Get("OutlineAddItem"), () =>

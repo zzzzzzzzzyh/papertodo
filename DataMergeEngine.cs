@@ -49,6 +49,12 @@ public static class DataMergeEngine
 
         var local = localState.Papers.ToDictionary(p => p.Id, StringComparer.Ordinal);
         var remote = remoteState.Papers.ToDictionary(p => p.Id, StringComparer.Ordinal);
+        // Break simultaneous reorder ties once for the whole list, not separately per rank.
+        var preferRemoteOrder = local.Keys.Intersect(remote.Keys).OrderBy(id => id, StringComparer.Ordinal)
+            .Where(id => local[id].PaperOrder != null && remote[id].PaperOrder != null &&
+                         local[id].PaperOrderUpdatedAt == remote[id].PaperOrderUpdatedAt &&
+                         local[id].PaperOrder != remote[id].PaperOrder)
+            .Select(id => remote[id].PaperOrder < local[id].PaperOrder).FirstOrDefault();
         var papers = new List<PaperData>();
         foreach (var id in local.Keys.Concat(remote.Keys).Distinct(StringComparer.Ordinal))
         {
@@ -58,10 +64,16 @@ public static class DataMergeEngine
             var paper = SyncProtocol.Clone(lp ?? rp!);
             if (lp != null && rp != null)
             {
-                var fields = SyncProtocol.MergeFields(SyncProtocol.Paper(lp, false), SyncProtocol.Paper(rp, false), lp.UpdatedAt, rp.UpdatedAt);
+                var fields = SyncProtocol.MergeFields(SyncProtocol.PaperContent(lp), SyncProtocol.PaperContent(rp), lp.UpdatedAt, rp.UpdatedAt);
                 var full = JsonSerializer.SerializeToNode(lp, SyncProtocol.JsonOptions)!.AsObject();
                 foreach (var entry in fields) full[entry.Key] = entry.Value?.DeepClone();
                 paper = full.Deserialize<PaperData>(SyncProtocol.JsonOptions)!;
+                if (rp.PaperOrder != null && (lp.PaperOrder == null || rp.PaperOrderUpdatedAt > lp.PaperOrderUpdatedAt ||
+                    rp.PaperOrderUpdatedAt == lp.PaperOrderUpdatedAt && preferRemoteOrder))
+                {
+                    paper.PaperOrder = rp.PaperOrder;
+                    paper.PaperOrderUpdatedAt = rp.PaperOrderUpdatedAt;
+                }
             }
             paper.PresentSyncFields = null;
             paper.IsDeleted = false;

@@ -830,6 +830,11 @@ When no system font is selected, papertodo.ttf or papertodo.otf in the app folde
   <data name="SyncTitle" xml:space="preserve">
     <value>Data Sync</value>
   </data>
+  <data name="SyncOnOpen" xml:space="preserve"><value>Sync on startup</value></data>
+  <data name="SyncOnChange" xml:space="preserve"><value>Sync after edits</value></data>
+  <data name="SyncIntervalSeconds" xml:space="preserve">
+    <value>Sync interval (seconds, 30–3600)</value>
+  </data>
   <data name="SyncEnabled" xml:space="preserve">
     <value>Enable Cloud Sync</value>
   </data>
@@ -927,6 +932,8 @@ When no system font is selected, papertodo.ttf or papertodo.otf in the app folde
   <data name="OutlineNotes" xml:space="preserve"><value>Notes</value></data>
   <data name="OutlineAddItem" xml:space="preserve"><value>Add to-do</value></data>
   <data name="OutlineClearDone" xml:space="preserve"><value>Clear completed items</value></data>
+  <data name="MovePaperUp" xml:space="preserve"><value>Move paper up</value></data>
+  <data name="MovePaperDown" xml:space="preserve"><value>Move paper down</value></data>
   <data name="OutlineDeletePaper" xml:space="preserve"><value>Delete this paper</value></data>
   <data name="OutlineDeleteTitle" xml:space="preserve"><value>Confirm deletion</value></data>
   <data name="OutlineEmptyTodo" xml:space="preserve"><value>(Empty to-do)</value></data>

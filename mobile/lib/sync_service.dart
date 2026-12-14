@@ -12,7 +12,12 @@ class SyncTestResult {
   SyncTestResult(this.success, this.message);
 }
 
+typedef SyncSnapshot = ({String etag, String json});
+
 abstract class SyncStorageProvider {
+  bool get notModified;
+  set cached(SyncSnapshot? value);
+  SyncSnapshot? snapshot(String json);
   Future<SyncTestResult> testConnection();
   Future<String?> downloadDataJson();
   Future<bool> uploadDataJson(String json);
@@ -25,11 +30,35 @@ class SyncConflictException implements Exception {
 
 mixin RevisionedStorage {
   String? _etag;
+  SyncSnapshot? cached;
+  bool notModified = false;
+  SyncSnapshot? snapshot(String json) =>
+      _etag == null ? null : (etag: _etag!, json: json);
+  Map<String, String> get readHeaders => {
+    if (cached != null) 'If-None-Match': cached!.etag,
+  };
+
+  String? readResult(http.Response response) {
+    final previous = cached;
+    notModified = response.statusCode == 304 && previous != null;
+    if (notModified && previous != null) {
+      _missing = false;
+      _etag = previous.etag;
+      return previous.json;
+    }
+    observeRevision(response.statusCode, response.headers);
+    if (response.statusCode == 404) return null;
+    if (response.statusCode != 200) {
+      throw HttpException('HTTP ${response.statusCode} ${response.reasonPhrase}');
+    }
+    return utf8.decode(response.bodyBytes);
+  }
+
   bool _missing = false;
   void observeRevision(int status, Map<String, String> headers) {
     _missing = status == 404;
     final tag = headers['etag'];
-    _etag = tag != null && !tag.startsWith('W/') ? tag : null;
+    _etag = tag != null && tag.startsWith('"') && tag.endsWith('"') ? tag : null;
   }
   Map<String, String> get conditionalHeaders => {
     if (_missing) 'If-None-Match': '*',
@@ -48,6 +77,7 @@ class WebDavSyncProvider with RevisionedStorage implements SyncStorageProvider {
   final String username;
   final String password;
   final String remotePath;
+  bool _parentsChecked = false;
   late final String _baseUrl;
   late final String _cleanRemotePath;
   late final Map<String, String> _headers;
@@ -88,7 +118,10 @@ class WebDavSyncProvider with RevisionedStorage implements SyncStorageProvider {
       final resp = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 15));
       if (resp.statusCode == 200) {
         return SyncTestResult(true, '连接成功，找到云端数据文件');
-      } else if (resp.statusCode == 404) {
+      } else if (resp.statusCode == 404 ||
+          (resp.statusCode == 409 && await _directoryRequest('PROPFIND', '/') == 207 &&
+              _cleanRemotePath.lastIndexOf('/') > 0 &&
+              await _directoryRequest('PROPFIND', _cleanRemotePath.substring(0, _cleanRemotePath.lastIndexOf('/') + 1)) == 404)) {
         return SyncTestResult(true, '连接成功（云端文件尚未创建，同步时将自动创建）');
       } else if (resp.statusCode == 401 || resp.statusCode == 403) {
         return SyncTestResult(false, '认证失败，请检查账号和密码');
@@ -102,20 +135,19 @@ class WebDavSyncProvider with RevisionedStorage implements SyncStorageProvider {
   @override
   Future<String?> downloadDataJson() async {
     final uri = _getUri(_cleanRemotePath);
-    final resp = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 20));
-    observeRevision(resp.statusCode, resp.headers);
-    if (resp.statusCode == 404) return null;
-    if (resp.statusCode != 200) {
-      throw HttpException('HTTP ${resp.statusCode} ${resp.reasonPhrase}');
+    var response = await http.get(uri, headers: {..._headers, ...readHeaders})
+        .timeout(const Duration(seconds: 20));
+    if (response.statusCode == 409) {
+      await _ensureParentDirs();
+      response = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 20));
     }
-    return utf8.decode(resp.bodyBytes);
+    return readResult(response);
   }
 
   @override
   Future<bool> uploadDataJson(String json) async {
     final uri = _getUri(_cleanRemotePath);
-    await _ensureParentDirs();
-
+    if (_missing) await _ensureParentDirs();
     final resp = await http.put(
       uri,
       headers: {
@@ -127,6 +159,7 @@ class WebDavSyncProvider with RevisionedStorage implements SyncStorageProvider {
     ).timeout(const Duration(seconds: 25));
 
     if (resp.statusCode == 409) {
+      _parentsChecked = false;
       await _ensureParentDirs();
       final retry = await http.put(
         uri,
@@ -136,7 +169,7 @@ class WebDavSyncProvider with RevisionedStorage implements SyncStorageProvider {
           'Content-Type': 'application/json; charset=utf-8',
         },
         body: utf8.encode(json),
-      );
+      ).timeout(const Duration(seconds: 25));
       return writeResult(retry.statusCode, retry.headers);
     }
 
@@ -144,6 +177,7 @@ class WebDavSyncProvider with RevisionedStorage implements SyncStorageProvider {
   }
 
   Future<void> _ensureParentDirs() async {
+    if (_parentsChecked) return;
     final parts = _cleanRemotePath.split('/').where((s) => s.isNotEmpty).toList();
     if (parts.length <= 1) return;
     parts.removeLast(); // drop file name
@@ -151,12 +185,23 @@ class WebDavSyncProvider with RevisionedStorage implements SyncStorageProvider {
     String current = '';
     for (final seg in parts) {
       current += '/$seg';
-      try {
-        final uri = _getUri(current);
-        final req = http.Request('MKCOL', uri)..headers.addAll(_headers);
-        await req.send();
-      } catch (_) {}
+      final status = await _directoryRequest('PROPFIND', '$current/');
+      if (status >= 200 && status < 300) continue;
+      if (status != 404) throw HttpException('PROPFIND HTTP $status');
+      final created = await _directoryRequest('MKCOL', current);
+      if (created != 405 && (created < 200 || created >= 300)) {
+        throw HttpException('MKCOL HTTP $created');
+      }
     }
+    _parentsChecked = true;
+  }
+
+  Future<int> _directoryRequest(String method, String path) async {
+    final req = http.Request(method, _getUri(path))..headers.addAll(_headers);
+    if (method == 'PROPFIND') req.headers['Depth'] = '0';
+    final response = await req.send().timeout(const Duration(seconds: 20));
+    await response.stream.drain<void>();
+    return response.statusCode;
   }
 }
 
@@ -207,16 +252,10 @@ class S3SyncProvider with RevisionedStorage implements SyncStorageProvider {
   @override
   Future<String?> downloadDataJson() async {
     final uri = _getObjectUri();
-    final req = http.Request('GET', uri);
+    final req = http.Request('GET', uri)..headers.addAll(readHeaders);
     _signRequest(req, uri, 'GET', []);
     final streamed = await req.send().timeout(const Duration(seconds: 20));
-    observeRevision(streamed.statusCode, streamed.headers);
-    if (streamed.statusCode == 404) { await streamed.stream.drain<void>(); return null; }
-    final resp = await http.Response.fromStream(streamed);
-    if (resp.statusCode != 200) {
-      throw HttpException('HTTP ${resp.statusCode}: ${resp.reasonPhrase}');
-    }
-    return utf8.decode(resp.bodyBytes);
+    return readResult(await http.Response.fromStream(streamed));
   }
 
   @override
@@ -324,14 +363,12 @@ class CustomHttpSyncProvider with RevisionedStorage implements SyncStorageProvid
 
   @override
   Future<String?> downloadDataJson() async {
-    final resp = await http.get(_getUri('/api/v1/sync'), headers: _headers).timeout(const Duration(seconds: 15));
-    observeRevision(resp.statusCode, resp.headers);
-    if (resp.statusCode == 404) return null;
+    final resp = await http.get(_getUri('/api/v1/sync'), headers: {..._headers, ...readHeaders})
+        .timeout(const Duration(seconds: 15));
     if (resp.statusCode == 401 || resp.statusCode == 403) {
       throw HttpException('认证失败（HTTP ${resp.statusCode}），请核对服务地址及访问密钥 Token。');
     }
-    if (resp.statusCode != 200) throw HttpException('数据接口返回 HTTP ${resp.statusCode}，请核对服务地址。');
-    return utf8.decode(resp.bodyBytes);
+    return readResult(resp);
   }
 
   @override
@@ -350,6 +387,7 @@ class CustomHttpSyncProvider with RevisionedStorage implements SyncStorageProvid
 }
 
 class SyncManager {
+  static final _snapshots = Expando<({String key, SyncSnapshot data})>();
   static final Map<String, LocalStateStore> _stores = {};
   static final Expando<SyncChangeTracker> _trackers = Expando();
   static Future<SyncTestResult>? _inFlight;
@@ -418,6 +456,7 @@ class SyncManager {
     for (var attempt = 0; ; attempt++) {
       try { return await _sync(state); }
       on SyncConflictException catch (error) {
+        _snapshots[state] = null;
         if (attempt < 2) continue;
         state.lastSyncStatus = error.toString();
         await saveLocalState(state);
@@ -427,7 +466,8 @@ class SyncManager {
   }
 
   static String _configuration(AppState state) => jsonEncode(
-    state.toJson()..removeWhere((key, _) => !key.startsWith('sync') || key == 'syncTombstones'));
+    state.toJson()..removeWhere((key, _) => !key.startsWith('sync') ||
+        const {'syncTombstones', 'syncIntervalSeconds', 'syncBackgroundMinutes', 'syncOnOpen', 'syncOnChange'}.contains(key)));
 
   static Future<SyncTestResult> _sync(AppState state) async {
     if (!state.syncEnabled) return SyncTestResult(false, '未开启同步');
@@ -435,29 +475,42 @@ class SyncManager {
     try {
       await saveLocalState(state);
       final provider = createProvider(state);
-      final remoteJson = await provider.downloadDataJson();
+      final key = sha256.convert(utf8.encode(configuration)).toString();
+      final previous = _snapshots[state];
+      provider.cached = previous?.key == key ? previous?.data : null;
+      var remoteJson = await provider.downloadDataJson();
       if (!state.syncEnabled || configuration != _configuration(state)) {
         return SyncTestResult(false, '同步配置已更改，请重试。');
       }
       await refreshLocalState(state);
       var needUpload = remoteJson == null;
-      if (remoteJson != null) {
+      final alreadyCurrent = remoteJson != null && provider.notModified &&
+          jsonEncode(SyncJson.document(state)) == remoteJson;
+      if (remoteJson != null && !alreadyCurrent) {
         final remote = SyncJson.parse(remoteJson);
         final merged = DataMergeEngine.merge(state, remote);
         SyncJson.apply(state, merged.mergedState);
         _tracker(state).capture(state);
         final remoteKeys = (jsonDecode(remoteJson) as Map).keys;
-        needUpload = merged.hasChangesToLocal || merged.hasChangesToRemote ||
+        needUpload = merged.hasChangesToRemote ||
             remoteKeys.any((key) => !{'schemaVersion', 'papers', 'syncTombstones'}.contains(key));
       }
-      // Persist the merge before networking again; the previous local copy is backed up.
-      await saveLocalState(state);
-      if (needUpload && !await provider.uploadDataJson(jsonEncode(SyncJson.document(state)))) {
-        throw const HttpException('云端拒绝写入，本地更改已保留，等待下次同步。');
+      if (needUpload) {
+        // Persist the merge before networking again; the previous local copy is backed up.
+        await saveLocalState(state);
+        if (!state.syncEnabled || configuration != _configuration(state)) {
+          return SyncTestResult(false, '同步配置已更改，请重试。');
+        }
+        remoteJson = jsonEncode(SyncJson.document(state));
+        if (!await provider.uploadDataJson(remoteJson)) {
+          throw const HttpException('云端拒绝写入，本地更改已保留，等待下次同步。');
+        }
       }
       if (!state.syncEnabled || configuration != _configuration(state)) {
         return SyncTestResult(false, '同步配置已更改，请重试。');
       }
+      final snapshot = provider.snapshot(remoteJson!);
+      _snapshots[state] = snapshot == null ? null : (key: key, data: snapshot);
       state.lastSyncTimeUtc = DateTime.now().millisecondsSinceEpoch;
       state.lastSyncStatus = '同步成功';
       await saveLocalState(state);

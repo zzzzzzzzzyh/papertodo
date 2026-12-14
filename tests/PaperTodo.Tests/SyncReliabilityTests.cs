@@ -7,6 +7,77 @@ namespace PaperTodo.Tests;
 public class SyncReliabilityTests
 {
     [TestMethod]
+    public void PaperOrderDoesNotChangeCapsuleQueueOrOverwriteOfflineEdits()
+    {
+        var first = new PaperData { Id = "z", UpdatedAt = 10, X = 333 };
+        var second = new PaperData { Id = "a", UpdatedAt = 10 };
+        var local = new AppState { Papers = [first, second] };
+        PaperOrdering.InitializeMissing(local.Papers);
+        Assert.AreEqual(first, PaperOrdering.Display(local.Papers)[0]);
+        var remote = SyncProtocol.Deserialize(SyncProtocol.Serialize(local));
+        var tracker = new SyncChangeTracker();
+        tracker.Capture(remote);
+        PaperOrdering.Commit(PaperOrdering.Display(remote.Papers).AsEnumerable().Reverse().ToList());
+        tracker.Update(remote);
+        Assert.IsTrue(remote.Papers.All(p => p.UpdatedAt == 10));
+        first.Content = "offline edit";
+        first.UpdatedAt = 20;
+        var merged = DataMergeEngine.Merge(local, SyncProtocol.Deserialize(SyncProtocol.Serialize(remote)));
+        Assert.IsTrue(merged.HasChangesToLocal);
+        Assert.IsTrue(merged.HasChangesToRemote);
+        SyncProtocol.Apply(local, merged.MergedState);
+        Assert.AreSame(first, local.Papers[0]);
+        Assert.AreSame(second, PaperOrdering.Display(local.Papers)[0]);
+        Assert.AreEqual(333d, first.X);
+        Assert.AreEqual("offline edit", first.Content);
+        Assert.AreEqual(2L, PaperOrdering.Next(local.Papers));
+        Assert.IsFalse(DataMergeEngine.Merge(local, remote).HasChangesToLocal);
+    }
+
+    [TestMethod]
+    public void SimultaneousMovesChooseOneCompleteOrderAndLegacyUpdatesKeepIt()
+    {
+        var left = new AppState { Papers = [
+            new() { Id = "a", PaperOrder = 1, PaperOrderUpdatedAt = 5, UpdatedAt = 10 },
+            new() { Id = "b", PaperOrder = 0, PaperOrderUpdatedAt = 5, UpdatedAt = 10 }] };
+        var right = SyncProtocol.Clone(left);
+        right.Papers[0].PaperOrder = 0;
+        right.Papers[1].PaperOrder = 1;
+        var merged = DataMergeEngine.Merge(left, right).MergedState;
+        Assert.AreEqual(SyncProtocol.Serialize(merged), SyncProtocol.Serialize(DataMergeEngine.Merge(right, left).MergedState));
+        CollectionAssert.AreEqual(new long?[] { 0, 1 }, merged.Papers.Select(p => p.PaperOrder).ToArray());
+        var legacy = SyncProtocol.Deserialize("""{"papers":[{"id":"b","title":"old client","updatedAt":40}]}""");
+        var paper = DataMergeEngine.Merge(legacy, merged).MergedState.Papers.Single(p => p.Id == "b");
+        Assert.AreEqual(1L, paper.PaperOrder);
+        Assert.AreEqual("old client", paper.Title);
+    }
+
+    [TestMethod]
+    public void SyncTriggersStayLocalAndOnlySharedEditsNotify()
+    {
+        var state = JsonSerializer.Deserialize<AppState>("{}", SyncProtocol.JsonOptions)!;
+        Assert.IsTrue(state.SyncOnOpen && state.SyncOnChange);
+        var paper = new PaperData { Id = "test" };
+        state.Papers.Add(paper);
+        var tracker = new SyncChangeTracker();
+        tracker.Capture(state);
+        state.SyncOnOpen = false;
+        state.SyncOnChange = false;
+        paper.X += 30;
+        Assert.IsFalse(tracker.Update(state));
+        var restored = SyncProtocol.Clone(state);
+        Assert.IsFalse(restored.SyncOnOpen || restored.SyncOnChange);
+        Assert.IsFalse(SyncProtocol.Serialize(state).Contains("syncOn"));
+        paper.Title = "updated";
+        Assert.IsTrue(tracker.Update(state));
+        Assert.IsFalse(tracker.Update(state));
+        paper.PaperOrder = 1;
+        Assert.IsTrue(tracker.Update(state));
+        state.Papers.Clear();
+        Assert.IsTrue(tracker.Update(state));
+    }
+
+    [TestMethod]
     public void SharedPayloadExcludesCredentialsAndDeviceLayout()
     {
         var state = new AppState { SyncWebDavPassword = "private", SyncS3SecretKey = "private", SyncCustomToken = "private",

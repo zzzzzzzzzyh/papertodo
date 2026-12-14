@@ -23,7 +23,11 @@ func request(method, path, body, token, etag string) *httptest.ResponseRecorder 
 	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
 	req.Header.Set("Authorization", "Bearer "+token)
 	if etag != "" {
-		req.Header.Set("If-Match", etag)
+		if method == http.MethodGet {
+			req.Header.Set("If-None-Match", etag)
+		} else {
+			req.Header.Set("If-Match", etag)
+		}
 	}
 	recorder := httptest.NewRecorder()
 	handler := handleSync
@@ -57,6 +61,10 @@ func TestInvalidPayloadAndStaleWritesPreserveExistingData(t *testing.T) {
 	etag := first.Header().Get("ETag")
 	if etag == "" {
 		t.Fatal("missing revision")
+	}
+	unchanged := request("GET", "/api/v1/sync", "", "test-token", etag)
+	if unchanged.Code != 304 || unchanged.Body.Len() != 0 || unchanged.Header().Get("ETag") != etag {
+		t.Fatal("expected empty 304 with current ETag")
 	}
 	if got := request("POST", "/api/v1/sync", `{"papers":[{"id":"p","content":"new"}]}`, "test-token", etag).Code; got != 200 {
 		t.Fatal(got)

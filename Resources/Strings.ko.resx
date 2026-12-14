@@ -563,6 +563,11 @@ YaHei 또는 DengXian을 선택하면 UI, 트레이, 캡슐, 할 일, 노트 본
   <data name="SyncTitle" xml:space="preserve">
     <value>데이터 동기화</value>
   </data>
+  <data name="SyncOnOpen" xml:space="preserve"><value>앱 시작 시 동기화</value></data>
+  <data name="SyncOnChange" xml:space="preserve"><value>편집 후 동기화</value></data>
+  <data name="SyncIntervalSeconds" xml:space="preserve">
+    <value>동기화 간격(초, 30~3600)</value>
+  </data>
   <data name="SyncEnabled" xml:space="preserve">
     <value>클라우드 동기화 활성화</value>
   </data>
@@ -660,6 +665,8 @@ YaHei 또는 DengXian을 선택하면 UI, 트레이, 캡슐, 할 일, 노트 본
   <data name="OutlineNotes" xml:space="preserve"><value>노트</value></data>
   <data name="OutlineAddItem" xml:space="preserve"><value>할 일 추가</value></data>
   <data name="OutlineClearDone" xml:space="preserve"><value>완료된 항목 지우기</value></data>
+  <data name="MovePaperUp" xml:space="preserve"><value>메모 위로 이동</value></data>
+  <data name="MovePaperDown" xml:space="preserve"><value>메모 아래로 이동</value></data>
   <data name="OutlineDeletePaper" xml:space="preserve"><value>이 메모 삭제</value></data>
   <data name="OutlineDeleteTitle" xml:space="preserve"><value>삭제 확인</value></data>
   <data name="OutlineEmptyTodo" xml:space="preserve"><value>(빈 할 일)</value></data>

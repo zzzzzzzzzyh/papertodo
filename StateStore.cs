@@ -418,6 +418,7 @@ public sealed class StateStore
             .Where(paper => paper != null)
             .Cast<PaperData>()
             .ToList();
+        PaperOrdering.InitializeMissing(state.Papers);
         if (state.Theme is not ("system" or "light" or "dark"))
         {
             state.Theme = "system";
@@ -477,6 +478,7 @@ public sealed class StateStore
         state.MaxTitleLength = PaperTitles.NormalizeMaxTitleLength(state.MaxTitleLength);
 
         state.SyncProvider = SyncProviders.Normalize(state.SyncProvider);
+        if (state.SyncIntervalSeconds is < 30 or > 3600) state.SyncIntervalSeconds = 300;
         state.SyncWebDavUrl = (state.SyncWebDavUrl ?? "").Trim();
         state.SyncWebDavUsername = (state.SyncWebDavUsername ?? "").Trim();
         state.SyncWebDavPassword ??= "";

@@ -35,6 +35,101 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  testWidgets('Android sync settings expose both configured intervals', (tester) async {
+    final state = AppState(syncEnabled: true, syncIntervalSeconds: 90, syncBackgroundMinutes: 45);
+    await tester.pumpWidget(MaterialApp(home: SettingsScreen(state: state)));
+    await tester.pumpAndSettle();
+    expect(find.text('桌面组件关联纸片'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('数据云同步'), 250, scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    expect(find.text('打开应用时同步'), findsOneWidget);
+    expect(find.text('修改内容后同步'), findsOneWidget);
+    expect(find.text('前台同步间隔（秒，30–3600）'), findsOneWidget);
+    expect(find.text('后台同步间隔（分钟，15–120）'), findsOneWidget);
+    expect(find.text('90'), findsOneWidget);
+    expect(find.text('45'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final mode in ['bookmark', 'flow']) {
+    testWidgets('Drag paper handle in $mode mode and persist the order', (tester) async {
+      final file = File('${directory.path}/data.json');
+      await tester.runAsync(() => file.writeAsString(jsonEncode(AppState(
+        mobileViewMode: mode,
+        papers: [PaperData(id: 'z', title: '第一张'), PaperData(id: 'a', title: '第二张')],
+      ).toJson())));
+      await tester.pumpWidget(const PaperTodoApp());
+      await finishLoading(tester);
+      await tester.tap(find.byTooltip('纸片目录与排序'));
+      await tester.pumpAndSettle();
+      final handles = find.byIcon(Icons.drag_handle_rounded);
+      expect(handles, findsNWidgets(2));
+      final drag = await tester.startGesture(tester.getCenter(handles.first));
+      await tester.pump();
+      for (var i = 0; i < 6; i++) {
+        await drag.moveBy(const Offset(0, 18));
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      await tester.pumpAndSettle();
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.byKey(const ValueKey('a')).last).dy,
+          lessThan(tester.getTopLeft(find.byKey(const ValueKey('z')).last).dy));
+      AppState? saved;
+      for (var i = 0; i < 80; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        saved = await tester.runAsync<AppState?>(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+          if (!await file.exists()) return null;
+          return AppState.fromJson(jsonDecode(await file.readAsString()));
+        });
+        if ((saved?.papers.first.paperOrderUpdatedAt ?? 0) > 0) break;
+      }
+      // The atomic rename precedes the asynchronous unlock and close.
+      for (var i = 0; i < 4; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(saved?.orderedPapers.map((p) => p.id), ['a', 'z']);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('Edit a single-column todo by tapping its text', (tester) async {
+    final file = File('${directory.path}/data.json');
+    await tester.runAsync(() => file.writeAsString(jsonEncode(AppState(
+      papers: [PaperData(id: 'paper', items: [PaperItem(id: 'item', text: '原来的待办')])],
+    ).toJson())));
+    await tester.pumpWidget(const PaperTodoApp());
+    await finishLoading(tester);
+    await tester.tap(find.text('原来的待办').first);
+    await tester.pumpAndSettle();
+    expect(find.text('编辑待办内容'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), '修改后的待办');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('修改后的待办'), findsWidgets);
+    AppState? saved;
+    for (var i = 0; i < 80; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+      saved = await tester.runAsync<AppState?>(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+        if (!await file.exists()) return null;
+        return AppState.fromJson(jsonDecode(await file.readAsString()));
+      });
+      if (saved?.papers.first.items.first.text == '修改后的待办') break;
+    }
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+      await tester.pump();
+    }
+    expect(saved?.papers.first.items.first.text, '修改后的待办');
+    expect(saved?.papers.first.items.first.done, isFalse);
+    expect(saved?.papers.first.items.first.todoColumnCount, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('The real home screen loads saved papers', (tester) async {
     await tester.runAsync(() => File('${directory.path}/data.json').writeAsString(jsonEncode(AppState(
       papers: [PaperData(id: 'paper', title: '测试纸片', items: [PaperItem(id: 'item', text: '已有待办')])],

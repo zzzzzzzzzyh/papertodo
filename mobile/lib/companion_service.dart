@@ -6,30 +6,35 @@ import 'sync_service.dart';
 
 class CompanionService {
   static const channel = MethodChannel('com.papertodo.mobile/companion');
-  static void listen(Future<void> Function()? onActionsChanged) {
+  static void listen(Future<void> Function(bool manualRefresh)? onActionsChanged) {
     if (!Platform.isAndroid) return;
     channel.setMethodCallHandler(onActionsChanged == null ? null : (call) async {
-      if (call.method == 'actionsChanged') await onActionsChanged();
+      if (call.method == 'actionsChanged') await onActionsChanged(call.arguments == true);
     });
   }
 
   static Future<void> update(AppState state) async {
     if (!Platform.isAndroid) return;
     await SyncManager.refreshLocalState(state);
-    // This cache is for native widgets and alarms. It never contains sync credentials.
-    await channel.invokeMethod<void>('update', jsonEncode({
+    await channel.invokeMethod<void>('update', jsonEncode(widgetData(state)));
+  }
+
+  // Only the compact preview is needed for a note. Never include sync credentials.
+  static Map<String, dynamic> widgetData(AppState state) => {
       'syncEnabled': state.syncEnabled,
+      'syncBackgroundMinutes': state.syncBackgroundMinutes,
       'notificationsEnabled': state.notificationsEnabled,
       'notificationLeadMinutes': state.notificationLeadMinutes,
       'notifyOverdue': state.notifyOverdue,
-      'papers': [for (final p in state.papers.where((p) => p.type == 'todo' && !p.isDeleted)) {
+      'papers': [for (final p in state.orderedPapers.where((p) => !p.isDeleted)) {
+        'type': p.type,
+        if (p.type == 'note') 'preview': String.fromCharCodes(p.content.runes.take(600)),
         'id': p.id, 'title': p.title,
-        'items': [for (final i in p.items.where((i) => !i.isDeleted)) {
+        if (p.type == 'todo') 'items': [for (final i in p.items.where((i) => !i.isDeleted)) {
           'id': i.id, 'text': i.text, 'done': i.done, 'dueAtLocal': i.dueAtLocal, 'updatedAt': i.updatedAt,
         }],
       }],
-    }));
-  }
+    };
 
   static Future<void> applyPendingActions(AppState state) async {
     if (!Platform.isAndroid) return;

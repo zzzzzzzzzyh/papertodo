@@ -99,8 +99,10 @@ object CompanionCache {
 object CompanionBridge {
     var foreground = false
     private val uiChannels = mutableMapOf<String, MethodChannel>()
-    fun notifyActions() { for (channel in uiChannels.values) channel.invokeMethod("actionsChanged", null) }
-    fun attach(context: Context, engine: FlutterEngine, ui: Boolean = false, completed: ((Boolean) -> Unit)? = null): () -> Unit {
+    fun notifyActions(manualRefresh: Boolean) {
+        for (channel in uiChannels.values) channel.invokeMethod("actionsChanged", manualRefresh)
+    }
+    fun attach(context: Context, engine: FlutterEngine, ui: Boolean = false, widgetEdit: Boolean = false, completed: ((Boolean) -> Unit)? = null): () -> Unit {
         val owner = UUID.randomUUID().toString()
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "com.papertodo.mobile/companion")
         if (ui) uiChannels[owner] = channel
@@ -109,6 +111,15 @@ object CompanionBridge {
                 when (call.method) {
                     "storageAcquire" -> CompanionStorageGate.acquire(owner, call.arguments as String, result)
                     "storageRelease" -> { CompanionStorageGate.release(owner, call.arguments as String); result.success(null) }
+                    "isWidgetEdit" -> result.success(widgetEdit)
+                    "configureWidgets" -> {
+                        if (ui) {
+                            val intent = android.content.Intent(context, WidgetPaperPicker::class.java)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(intent)
+                        }
+                        result.success(null)
+                    }
                     "pendingActions" -> result.success(CompanionCache.actions(context).toString())
                     "ackActions" -> { CompanionCache.acknowledge(context, (call.arguments as List<*>).filterIsInstance<String>().toSet()); result.success(null) }
                     "update" -> {

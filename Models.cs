@@ -273,6 +273,9 @@ public sealed class AppState
 
     // Sync settings
     public bool SyncEnabled { get; set; }
+    public bool SyncOnOpen { get; set; } = true;
+    public bool SyncOnChange { get; set; } = true;
+    public int SyncIntervalSeconds { get; set; } = 300;
     public string SyncProvider { get; set; } = SyncProviders.WebDav;
     public string SyncWebDavUrl { get; set; } = "";
     public string SyncWebDavUsername { get; set; } = "";
@@ -340,6 +343,35 @@ public sealed class SyncTombstone
     public long DeletedAt { get; set; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 }
 
+// State.Papers is also the local capsule queue. Only sort a separate display list.
+public static class PaperOrdering
+{
+    public static List<PaperData> Display(IEnumerable<PaperData> papers) =>
+        papers.OrderBy(p => p.PaperOrder ?? long.MaxValue).ThenBy(p => p.Id, StringComparer.Ordinal).ToList();
+
+    public static long Next(IEnumerable<PaperData> papers) =>
+        papers.Select(p => p.PaperOrder ?? -1).DefaultIfEmpty(-1).Max() + 1;
+
+    public static void InitializeMissing(List<PaperData> papers)
+    {
+        var next = Next(papers);
+        foreach (var paper in papers)
+            paper.PaperOrder ??= next++;
+    }
+
+    public static void Commit(List<PaperData> ordered)
+    {
+        var revision = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            ordered.Select(p => p.PaperOrderUpdatedAt).DefaultIfEmpty().Max() + 1);
+        for (var index = 0; index < ordered.Count; index++)
+        {
+            ordered[index].PaperOrder = index;
+            ordered[index].PaperOrderUpdatedAt = revision;
+            ordered[index].PresentSyncFields?.UnionWith(["paperOrder", "paperOrderUpdatedAt"]);
+        }
+    }
+}
+
 public sealed class PaperData
 {
     [JsonExtensionData]
@@ -347,6 +379,10 @@ public sealed class PaperData
     [JsonIgnore]
     public HashSet<string>? PresentSyncFields { get; set; }
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? PaperOrder { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public long PaperOrderUpdatedAt { get; set; }
     public string Type { get; set; } = PaperTypes.Todo;
     public string Title { get; set; } = "";
 

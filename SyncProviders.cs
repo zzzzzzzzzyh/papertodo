@@ -14,6 +14,7 @@ public sealed record SyncTestResult(bool Success, string Message, long? RemoteFi
 
 public interface ISyncStorageProvider : IDisposable
 {
+    SyncRevision Revision { get; }
     Task<SyncTestResult> TestConnectionAsync(CancellationToken cancellationToken = default);
     Task<string?> DownloadDataJsonAsync(CancellationToken cancellationToken = default);
     Task<bool> UploadDataJsonAsync(string json, CancellationToken cancellationToken = default);
@@ -49,12 +50,13 @@ public static class SyncProviderFactory
 public sealed class WebDavSyncProvider : ISyncStorageProvider
 {
     public void Dispose() => _client.Dispose();
-    private readonly SyncRevision _revision = new();
+    public SyncRevision Revision { get; } = new();
     private readonly HttpClient _client;
     private readonly string _baseUrl;
     private readonly string _remotePath;
+    private bool _parentsChecked;
 
-    public WebDavSyncProvider(string url, string username, string password, string remotePath)
+    public WebDavSyncProvider(string url, string username, string password, string remotePath, HttpMessageHandler? handler = null)
     {
         _baseUrl = (url ?? "").Trim().TrimEnd('/');
         _remotePath = (string.IsNullOrWhiteSpace(remotePath) ? "/papertodo/data.json" : remotePath.Trim());
@@ -63,11 +65,10 @@ public sealed class WebDavSyncProvider : ISyncStorageProvider
             _remotePath = "/" + _remotePath;
         }
 
-        var handler = new HttpClientHandler
+        _client = new HttpClient(handler ?? new HttpClientHandler
         {
             AutomaticDecompression = DecompressionMethods.All
-        };
-        _client = new HttpClient(handler)
+        })
         {
             Timeout = TimeSpan.FromSeconds(20)
         };
@@ -140,49 +141,51 @@ public sealed class WebDavSyncProvider : ISyncStorageProvider
     public async Task<string?> DownloadDataJsonAsync(CancellationToken cancellationToken = default)
     {
         var targetUri = GetTargetUri(_remotePath);
-        using var response = await _client.GetAsync(targetUri, cancellationToken);
-        _revision.Observe(response);
-        if (response.StatusCode == HttpStatusCode.NotFound)
+        using var request = new HttpRequestMessage(HttpMethod.Get, targetUri);
+        Revision.ApplyRead(request);
+        using var response = await _client.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.Conflict)
         {
-            return null;
+            // Jianguoyun returns 409 for a missing ancestor. Never infer a missing file from 409.
+            await EnsureParentDirectoryExistsAsync(_remotePath, cancellationToken);
+            using var retry = await _client.GetAsync(targetUri, cancellationToken);
+            return await Revision.ReadAsync(retry, cancellationToken);
         }
-
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadAsStringAsync(cancellationToken);
+        return await Revision.ReadAsync(response, cancellationToken);
     }
 
     public async Task<bool> UploadDataJsonAsync(string json, CancellationToken cancellationToken = default)
     {
         var targetUri = GetTargetUri(_remotePath);
-
-        // Ensure parent folder exists
-        await EnsureParentDirectoryExistsAsync(_remotePath, cancellationToken);
+        if (Revision.Missing) await EnsureParentDirectoryExistsAsync(_remotePath, cancellationToken);
 
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
         using var request = new HttpRequestMessage(HttpMethod.Put, targetUri) { Content = content };
-        _revision.Apply(request);
+        Revision.Apply(request);
         using var response = await _client.SendAsync(request, cancellationToken);
 
         if (response.StatusCode == HttpStatusCode.Conflict)
         {
             // Retry after creating folder
+            _parentsChecked = false;
             await EnsureParentDirectoryExistsAsync(_remotePath, cancellationToken);
             using var retryContent = new StringContent(json, Encoding.UTF8, "application/json");
             using var retry = new HttpRequestMessage(HttpMethod.Put, targetUri) { Content = retryContent };
-            _revision.Apply(retry);
+            Revision.Apply(retry);
             using var retryResp = await _client.SendAsync(retry, cancellationToken);
             SyncRevision.Check(retryResp);
-            _revision.Observe(retryResp);
+            Revision.Observe(retryResp);
             return true;
         }
 
         SyncRevision.Check(response);
-        _revision.Observe(response);
+        Revision.Observe(response);
         return true;
     }
 
     private async Task EnsureParentDirectoryExistsAsync(string path, CancellationToken cancellationToken)
     {
+        if (_parentsChecked) return;
         var parent = Path.GetDirectoryName(path.Replace('\\', '/'))?.Replace('\\', '/');
         if (string.IsNullOrWhiteSpace(parent) || parent == "/")
         {
@@ -194,23 +197,24 @@ public sealed class WebDavSyncProvider : ISyncStorageProvider
         foreach (var seg in segments)
         {
             current += "/" + seg;
-            try
-            {
-                var mkcolReq = new HttpRequestMessage(new HttpMethod("MKCOL"), GetTargetUri(current));
-                using var resp = await _client.SendAsync(mkcolReq, cancellationToken);
-            }
-            catch
-            {
-                // Directory may already exist
-            }
+            using var probe = new HttpRequestMessage(new HttpMethod("PROPFIND"), GetTargetUri(current + "/"));
+            probe.Headers.Add("Depth", "0");
+            using var check = await _client.SendAsync(probe, cancellationToken);
+            if (check.IsSuccessStatusCode) continue;
+            if (check.StatusCode != HttpStatusCode.NotFound) check.EnsureSuccessStatusCode();
+            using var create = new HttpRequestMessage(new HttpMethod("MKCOL"), GetTargetUri(current));
+            using var result = await _client.SendAsync(create, cancellationToken);
+            // Another client may have created it between the probe and MKCOL.
+            if (result.StatusCode != HttpStatusCode.MethodNotAllowed) result.EnsureSuccessStatusCode();
         }
+        _parentsChecked = true;
     }
 }
 
 public sealed class S3SyncProvider : ISyncStorageProvider
 {
     public void Dispose() => _client.Dispose();
-    private readonly SyncRevision _revision = new();
+    public SyncRevision Revision { get; } = new();
     private readonly string _endpoint;
     private readonly string _bucket;
     private readonly string _accessKey;
@@ -282,17 +286,12 @@ public sealed class S3SyncProvider : ISyncStorageProvider
     public async Task<string?> DownloadDataJsonAsync(CancellationToken cancellationToken = default)
     {
         var uri = GetObjectUri();
-        var req = new HttpRequestMessage(HttpMethod.Get, uri);
+        using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+        Revision.ApplyRead(req);
         SignS3Request(req, uri, "GET", Array.Empty<byte>());
 
         using var resp = await _client.SendAsync(req, cancellationToken);
-        _revision.Observe(resp);
-        if (resp.StatusCode == HttpStatusCode.NotFound)
-        {
-            return null;
-        }
-        resp.EnsureSuccessStatusCode();
-        return await resp.Content.ReadAsStringAsync(cancellationToken);
+        return await Revision.ReadAsync(resp, cancellationToken);
     }
 
     public async Task<bool> UploadDataJsonAsync(string json, CancellationToken cancellationToken = default)
@@ -306,12 +305,12 @@ public sealed class S3SyncProvider : ISyncStorageProvider
         };
         req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
 
-        _revision.Apply(req);
+        Revision.Apply(req);
         SignS3Request(req, uri, "PUT", payloadBytes);
 
         using var resp = await _client.SendAsync(req, cancellationToken);
         SyncRevision.Check(resp);
-        _revision.Observe(resp);
+        Revision.Observe(resp);
         return true;
     }
 
@@ -365,7 +364,7 @@ public sealed class S3SyncProvider : ISyncStorageProvider
 public sealed class CustomHttpSyncProvider : ISyncStorageProvider
 {
     public void Dispose() => _client.Dispose();
-    private readonly SyncRevision _revision = new();
+    public SyncRevision Revision { get; } = new();
     private readonly string _serverUrl;
     private readonly string _token;
     private readonly HttpClient _client;
@@ -442,15 +441,10 @@ public sealed class CustomHttpSyncProvider : ISyncStorageProvider
 
     public async Task<string?> DownloadDataJsonAsync(CancellationToken cancellationToken = default)
     {
-        var req = new HttpRequestMessage(HttpMethod.Get, GetApiUri("/api/v1/sync"));
+        using var req = new HttpRequestMessage(HttpMethod.Get, GetApiUri("/api/v1/sync"));
+        Revision.ApplyRead(req);
         using var resp = await _client.SendAsync(req, cancellationToken);
-        _revision.Observe(resp);
-        if (resp.StatusCode == HttpStatusCode.NotFound)
-        {
-            return null;
-        }
-        resp.EnsureSuccessStatusCode();
-        return await resp.Content.ReadAsStringAsync(cancellationToken);
+        return await Revision.ReadAsync(resp, cancellationToken);
     }
 
     public async Task<bool> UploadDataJsonAsync(string json, CancellationToken cancellationToken = default)
@@ -459,10 +453,10 @@ public sealed class CustomHttpSyncProvider : ISyncStorageProvider
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
-        _revision.Apply(req);
+        Revision.Apply(req);
         using var resp = await _client.SendAsync(req, cancellationToken);
         SyncRevision.Check(resp);
-        _revision.Observe(resp);
+        Revision.Observe(resp);
         return true;
     }
 }

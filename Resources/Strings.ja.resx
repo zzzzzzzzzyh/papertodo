@@ -563,6 +563,11 @@ YaHei または DengXian を選ぶと、UI、トレイ、カプセル、ToDo、�
   <data name="SyncTitle" xml:space="preserve">
     <value>データ同期</value>
   </data>
+  <data name="SyncOnOpen" xml:space="preserve"><value>起動時に同期</value></data>
+  <data name="SyncOnChange" xml:space="preserve"><value>編集後に同期</value></data>
+  <data name="SyncIntervalSeconds" xml:space="preserve">
+    <value>同期間隔（秒、30～3600）</value>
+  </data>
   <data name="SyncEnabled" xml:space="preserve">
     <value>クラウド同期を有効化</value>
   </data>
@@ -660,6 +665,8 @@ YaHei または DengXian を選ぶと、UI、トレイ、カプセル、ToDo、�
   <data name="OutlineNotes" xml:space="preserve"><value>ノート</value></data>
   <data name="OutlineAddItem" xml:space="preserve"><value>ToDo を追加</value></data>
   <data name="OutlineClearDone" xml:space="preserve"><value>完了項目を削除</value></data>
+  <data name="MovePaperUp" xml:space="preserve"><value>ペーパーを上へ移動</value></data>
+  <data name="MovePaperDown" xml:space="preserve"><value>ペーパーを下へ移動</value></data>
   <data name="OutlineDeletePaper" xml:space="preserve"><value>このペーパーを削除</value></data>
   <data name="OutlineDeleteTitle" xml:space="preserve"><value>削除の確認</value></data>
   <data name="OutlineEmptyTodo" xml:space="preserve"><value>（空の ToDo）</value></data>

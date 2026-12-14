@@ -97,12 +97,14 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   AppState _state = AppState();
   bool _isLoading = true;
   bool _isSyncing = false;
-  int _selectedPaperIndex = 0;
+  String? _selectedPaperId;
   Timer? _notificationTimer;
   Timer? _debounceSyncTimer;
   Timer? _pullTimer;
   String? _loadError;
-  bool _syncAgain = false;
+  final _pendingSync = <SyncTrigger>{};
+  bool _wasInBackground = false;
+  Timer? _followUpSyncTimer;
 
   @override
   void initState() {
@@ -115,10 +117,15 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     _notificationTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       NotificationService.checkDueReminders(_state);
     });
-    _pullTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+  }
+
+  void _restartPullTimer() {
+    _pullTimer?.cancel();
+    if (!_state.syncEnabled) return;
+    _pullTimer = Timer.periodic(Duration(seconds: _state.syncIntervalSeconds), (_) {
       if (!_isLoading && _loadError == null && _state.syncEnabled &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-        _doSync(silent: true);
+        _doSync(SyncTrigger.periodic);
       }
     });
   }
@@ -129,6 +136,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     _notificationTimer?.cancel();
     _debounceSyncTimer?.cancel();
     _pullTimer?.cancel();
+    _followUpSyncTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     CompanionService.listen(null);
     super.dispose();
@@ -140,11 +148,13 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       await CompanionService.applyPendingActions(state);
       if (!mounted) return;
       setState(() { _state = state; _isLoading = false; _loadError = null; });
+      _selectedPaperId = state.orderedPapers.firstOrNull?.id;
+      _restartPullTimer();
       if (state.recoveryMessage != null) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(state.recoveryMessage!)));
       }
       NotificationService.checkDueReminders(_state);
-      if (_state.syncEnabled) _doSync(silent: true);
+      _doSync(SyncTrigger.open);
     } catch (error) {
       if (mounted) setState(() { _loadError = error.toString(); _isLoading = false; });
     }
@@ -152,8 +162,10 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState lifecycle) {
-    if (lifecycle == AppLifecycleState.resumed && !_isLoading && _loadError == null) {
-      _resume();
+    if (lifecycle == AppLifecycleState.paused) _wasInBackground = true;
+    if (lifecycle == AppLifecycleState.resumed && _wasInBackground) {
+      _wasInBackground = false;
+      if (!_isLoading && _loadError == null) _resume();
     }
   }
 
@@ -164,20 +176,25 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       if (!mounted) return;
       setState(() {});
       NotificationService.checkDueReminders(_state);
-      if (_state.syncEnabled) _doSync(silent: true);
+      _doSync(SyncTrigger.open);
     } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString())));
     }
   }
 
-  Future<void> _consumeWidgetActions() async {
+  Future<void> _consumeWidgetActions(bool manualRefresh) async {
     if (_isLoading || _loadError != null) return;
     try {
       await CompanionService.applyPendingActions(_state);
       if (!mounted) return;
       setState(() {});
       await CompanionService.update(_state);
-      if (_state.syncEnabled) _doSync(silent: true);
+      if (!mounted) return;
+      if (manualRefresh) {
+        await _doSync(SyncTrigger.manual);
+      } else {
+        _scheduleEditSync();
+      }
     } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString())));
     }
@@ -216,18 +233,28 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     if (!mounted) return;
     setState(() {});
     NotificationService.checkDueReminders(_state);
-    if (_state.syncEnabled) {
-      _debounceSyncTimer?.cancel();
-      _debounceSyncTimer = Timer(const Duration(seconds: 3), () {
-        if (mounted) {
-          _doSync(silent: true);
-        }
-      });
-    }
+    _scheduleEditSync();
   }
 
-  Future<void> _doSync({bool silent = false}) async {
-    if (_isSyncing) { _syncAgain = true; return; }
+  void _scheduleEditSync() {
+    _debounceSyncTimer?.cancel();
+    if (!_state.allowsSync(SyncTrigger.edit)) return;
+    _debounceSyncTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) _doSync(SyncTrigger.edit);
+    });
+  }
+
+  Future<void> _doSync(SyncTrigger trigger, {bool silent = true}) async {
+    if (!_state.allowsSync(trigger)) {
+      if (!silent) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('未开启同步')));
+      return;
+    }
+    if (_isSyncing) {
+      _pendingSync.add(trigger);
+      return;
+    }
+    _followUpSyncTimer?.cancel();
+    _pendingSync.clear();
     setState(() => _isSyncing = true);
 
     final res = await SyncManager.sync(_state);
@@ -243,11 +270,12 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
           ),
         );
       }
-      if (_syncAgain && _state.syncEnabled) {
-        _syncAgain = false;
-        _debounceSyncTimer?.cancel();
-        _debounceSyncTimer = Timer(const Duration(seconds: 3), () {
-          if (mounted) _doSync(silent: true);
+      if (_pendingSync.isNotEmpty) {
+        _followUpSyncTimer = Timer(const Duration(seconds: 3), () {
+          if (!mounted) return;
+          final next = _pendingSync.where(_state.allowsSync).firstOrNull;
+          _pendingSync.clear();
+          if (next != null) _doSync(next);
         });
       }
     }
@@ -291,37 +319,11 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         backgroundColor: MiuixColors.background,
         elevation: 0,
         scrolledUnderElevation: 0,
-        leading: isBookmarkMode
-            ? Container(
-                margin: const EdgeInsets.only(left: 12),
-                alignment: Alignment.centerLeft,
-                child: Material(
-                  color: MiuixColors.primaryContainer,
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => _openBookmarkDrawer(context),
-                    child: const Padding(
-                      padding: EdgeInsets.all(7),
-                      child: Icon(Icons.bookmarks_rounded, color: MiuixColors.primary, size: 20),
-                    ),
-                  ),
-                ),
-              )
-            : Container(
-                margin: const EdgeInsets.only(left: 14),
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: MiuixColors.primary,
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                alignment: Alignment.center,
-                child: const Text(
-                  'PT',
-                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14),
-                ),
-              ),
+        leading: IconButton(
+          tooltip: '纸片目录与排序',
+          onPressed: () => _openBookmarkDrawer(context),
+          icon: Icon(isBookmarkMode ? Icons.bookmarks_rounded : Icons.sort_rounded, color: MiuixColors.primary),
+        ),
         title: isBookmarkMode
             ? InkWell(
                 onTap: () => _openBookmarkDrawer(context),
@@ -355,7 +357,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                     child: CircularProgressIndicator(strokeWidth: 2, color: MiuixColors.primary),
                   )
                 : const Icon(Icons.sync_rounded, color: MiuixColors.textPrimary),
-            onPressed: () => _doSync(silent: false),
+            onPressed: () => _doSync(SyncTrigger.manual, silent: false),
           ),
           IconButton(
             tooltip: '设置',
@@ -363,13 +365,11 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             onPressed: () async {
               await Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => SettingsScreen(state: _state)),
+                MaterialPageRoute(builder: (_) => SettingsScreen(state: _state, onScheduleChanged: _restartPullTimer, onImported: _scheduleEditSync)),
               );
               if (!mounted) return;
               setState(() {});
-              if (_state.syncEnabled) {
-                _doSync(silent: false);
-              }
+              if (!_state.syncOnChange || !_state.syncEnabled) _debounceSyncTimer?.cancel();
             },
           ),
           const SizedBox(width: 6),
@@ -439,6 +439,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   }
 
   void _openBookmarkDrawer(BuildContext context) {
+    var papers = _state.orderedPapers;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -469,11 +470,10 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                   children: [
                     const Icon(Icons.collections_bookmark_rounded, color: MiuixColors.primary, size: 22),
                     const SizedBox(width: 8),
-                    Text(
-                      '便签书签目录 (${_state.papers.length})',
+                    Expanded(child: Text(
+                      '纸片排序 (${papers.length})',
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: MiuixColors.textPrimary),
-                    ),
-                    const Spacer(),
+                    )),
                     IconButton(
                       icon: const Icon(Icons.add_circle_outline, color: MiuixColors.primary),
                       tooltip: '新建便签',
@@ -490,28 +490,45 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 ),
               ),
               const Divider(height: 1, color: MiuixColors.divider),
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: Text('拖动右侧手柄调整顺序', style: TextStyle(color: MiuixColors.textSecondary)),
+              ),
               Expanded(
-                child: ListView.separated(
+                child: StatefulBuilder(builder: (context, updateList) => ReorderableListView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  itemCount: _state.papers.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  buildDefaultDragHandles: false,
+                  itemCount: papers.length,
+                  onReorderItem: (from, to) {
+                    if (from == to || !mounted) return;
+                    // Sync can change the list while this bottom sheet is open.
+                    final live = _state.orderedPapers;
+                    final source = live.indexWhere((p) => p.id == papers[from].id);
+                    final target = live.indexWhere((p) => p.id == papers[to].id);
+                    if (source >= 0 && target >= 0) {
+                      setState(() => _state.movePaper(source, target));
+                      _saveAndNotify();
+                    }
+                    updateList(() => papers = _state.orderedPapers);
+                  },
                   itemBuilder: (context, index) {
-                    final p = _state.papers[index];
-                    final isSelected = index == _selectedPaperIndex;
+                    final p = papers[index];
+                    final isSelected = _state.mobileViewMode == 'bookmark' && p.id == _selectedPaperId;
                     final isTodo = p.type == 'todo';
                     final doneCount = p.items.where((i) => i.done).length;
                     final totalCount = p.items.length;
 
                     return InkWell(
-                      onTap: () {
-                        setState(() {
-                          _selectedPaperIndex = index;
-                        });
+                      key: ValueKey(p.id),
+                      onTap: _state.mobileViewMode != 'bookmark' ? null : () {
+                        setState(() => _selectedPaperId = p.id);
+                        if (_tabController.index != 0) _tabController.animateTo(0);
                         Navigator.pop(ctx);
                       },
                       borderRadius: BorderRadius.circular(16),
                       child: Container(
-                        padding: const EdgeInsets.all(13),
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.fromLTRB(13, 10, 4, 10),
                         decoration: BoxDecoration(
                           color: isSelected ? MiuixColors.primaryContainer : Colors.white,
                           borderRadius: BorderRadius.circular(16),
@@ -542,6 +559,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                                 children: [
                                   Text(
                                     p.title.isEmpty ? (isTodo ? '待办清单' : '便签') : p.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
                                       fontSize: 15.5,
@@ -573,12 +592,19 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                                   style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
                                 ),
                               ),
+                            ReorderableDragStartListener(
+                              index: index,
+                              child: const SizedBox.square(
+                                dimension: 48,
+                                child: Icon(Icons.drag_handle_rounded, semanticLabel: '拖动排序', color: MiuixColors.textSecondary),
+                              ),
+                            ),
                           ],
                         ),
                       ),
                     );
                   },
-                ),
+                )),
               ),
             ],
           ),
@@ -588,7 +614,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   }
 
   Widget _buildPaperBookmarkView(String? filterType) {
-    final papers = _state.papers.where((p) {
+    final papers = _state.orderedPapers.where((p) {
       if (filterType != null && p.type != filterType) return false;
       return true;
     }).toList();
@@ -609,7 +635,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       );
     }
 
-    final currentIndex = _selectedPaperIndex.clamp(0, papers.length - 1);
+    final selected = papers.indexWhere((paper) => paper.id == _selectedPaperId);
+    final currentIndex = selected < 0 ? 0 : selected;
     final activePaper = papers[currentIndex];
 
     return Column(
@@ -632,7 +659,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 onPressed: currentIndex > 0
                     ? () {
                         setState(() {
-                          _selectedPaperIndex = currentIndex - 1;
+                          _selectedPaperId = papers[currentIndex - 1].id;
                         });
                       }
                     : null,
@@ -673,7 +700,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 onPressed: currentIndex < papers.length - 1
                     ? () {
                         setState(() {
-                          _selectedPaperIndex = currentIndex + 1;
+                          _selectedPaperId = papers[currentIndex + 1].id;
                         });
                       }
                     : null,
@@ -693,7 +720,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   }
 
   Widget _buildPaperList(String? filterType) {
-    final papers = _state.papers.where((p) {
+    final papers = _state.orderedPapers.where((p) {
       if (filterType != null && p.type != filterType) return false;
       return true;
     }).toList();
@@ -728,6 +755,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     final isTodo = paper.type == 'todo';
 
     return Container(
+      key: ValueKey(paper.id),
       margin: const EdgeInsets.only(bottom: 14),
       decoration: BoxDecoration(
         color: MiuixColors.card,
@@ -886,12 +914,16 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        item.text,
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          decoration: item.done ? TextDecoration.lineThrough : null,
-                          color: item.done ? MiuixColors.textSecondary : MiuixColors.textPrimary,
+                      InkWell(
+                        onTap: () => _editColumnDialog(paper, item, 1),
+                        borderRadius: BorderRadius.circular(4),
+                        child: Text(
+                          item.text,
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            decoration: item.done ? TextDecoration.lineThrough : null,
+                            color: item.done ? MiuixColors.textSecondary : MiuixColors.textPrimary,
+                          ),
                         ),
                       ),
                       if (hasDue || hasLinkedNote || item.todoColumnCount > 1) ...[
@@ -919,7 +951,9 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(),
                 onSelected: (val) {
-                  if (val == 'due') {
+                  if (val == 'edit_text') {
+                    _editColumnDialog(paper, item, 1);
+                  } else if (val == 'due') {
                     _pickTodoDueDate(paper, item);
                   } else if (val == 'cleardue') {
                     setState(() {
@@ -948,6 +982,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                   }
                 },
                 itemBuilder: (_) => [
+                  const PopupMenuItem(value: 'edit_text', child: Text('编辑待办内容')),
                   PopupMenuItem(
                     value: 'due',
                     child: Row(
@@ -1229,10 +1264,12 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     _saveAndNotify();
   }
 
-  void _commitColumnEdit(PaperData paper, PaperItem item, int colNumber, String newText, bool isNewColumn) {
-    final livePaper = _state.papers.firstWhere((p) => p.id == paper.id, orElse: () => paper);
-    final liveItem = livePaper.items.firstWhere((i) => i.id == item.id, orElse: () => item);
+  void _commitColumnEdit(PaperData paper, PaperItem item, int colNumber, String newText) {
+    final livePaper = _state.papers.where((p) => p.id == paper.id).firstOrNull;
+    final liveItem = livePaper?.items.where((i) => i.id == item.id).firstOrNull;
+    if (livePaper == null || liveItem == null) return;
 
+    if (colNumber == 1 && liveItem.text == newText) return;
     setState(() {
       if (colNumber == 1) {
         liveItem.text = newText;
@@ -1243,7 +1280,9 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         }
         liveItem.todoExtraColumns[extraIdx] = newText;
       }
-      liveItem.todoColumnCount = (liveItem.todoExtraColumns.length + 1).clamp(1, 4);
+      if (colNumber > 1) {
+        liveItem.todoColumnCount = (liveItem.todoExtraColumns.length + 1).clamp(1, 4);
+      }
       liveItem.updatedAt = DateTime.now().millisecondsSinceEpoch;
       livePaper.updatedAt = liveItem.updatedAt;
     });
@@ -1251,8 +1290,9 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   }
 
   void _editColumnDialog(PaperData paper, PaperItem item, int colNumber, {bool isNewColumn = false}) {
-    final livePaper = _state.papers.firstWhere((p) => p.id == paper.id, orElse: () => paper);
-    final liveItem = livePaper.items.firstWhere((i) => i.id == item.id, orElse: () => item);
+    final livePaper = _state.papers.where((p) => p.id == paper.id).firstOrNull;
+    final liveItem = livePaper?.items.where((i) => i.id == item.id).firstOrNull;
+    if (livePaper == null || liveItem == null) return;
 
     final initialText = isNewColumn
         ? ''
@@ -1260,7 +1300,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             ? liveItem.text
             : (colNumber - 2 < liveItem.todoExtraColumns.length ? liveItem.todoExtraColumns[colNumber - 2] : ''));
 
-    final textController = TextEditingController(text: initialText);
+    var draft = initialText;
 
     showDialog(
       context: context,
@@ -1268,19 +1308,20 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: Text(
-          isNewColumn ? '添加第 $colNumber 列' : '编辑第 $colNumber 列内容',
+          colNumber == 1 ? '编辑待办内容' : (isNewColumn ? '添加第 $colNumber 列' : '编辑第 $colNumber 列内容'),
           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: MiuixColors.textPrimary),
         ),
-        content: TextField(
-          controller: textController,
+        content: TextFormField(
+          initialValue: initialText,
+          onChanged: (text) => draft = text,
           autofocus: true,
           decoration: InputDecoration(
             labelText: colNumber == 1 ? '待办主内容' : '第 $colNumber 列扩展内容',
             hintText: '例如负责人、备注、标签等',
             border: const OutlineInputBorder(),
           ),
-          onSubmitted: (_) {
-            _commitColumnEdit(livePaper, liveItem, colNumber, textController.text.trim(), isNewColumn);
+          onFieldSubmitted: (text) {
+            _commitColumnEdit(livePaper, liveItem, colNumber, text.trim());
             Navigator.pop(ctx);
           },
         ),
@@ -1310,7 +1351,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),
             onPressed: () {
-              _commitColumnEdit(livePaper, liveItem, colNumber, textController.text.trim(), isNewColumn);
+              _commitColumnEdit(livePaper, liveItem, colNumber, draft.trim());
               Navigator.pop(ctx);
             },
             child: const Text('保存'),
@@ -1711,6 +1752,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 final title = titleController.text.trim();
                 setState(() {
                   _state.papers.add(PaperData(
+                    paperOrder: _state.nextPaperOrder,
                     title: title,
                     type: selectedType,
                   ));
@@ -1729,7 +1771,9 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
 class SettingsScreen extends StatefulWidget {
   final AppState state;
-  const SettingsScreen({super.key, required this.state});
+  final VoidCallback? onScheduleChanged;
+  final VoidCallback? onImported;
+  const SettingsScreen({super.key, required this.state, this.onScheduleChanged, this.onImported});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -1781,9 +1825,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _customTokenCtrl = TextEditingController(text: s.syncCustomToken);
   }
 
+  Widget _intervalField(String label, int current, int min, int max, ValueChanged<int> apply) {
+    return TextFormField(
+      initialValue: current.toString(),
+      keyboardType: TextInputType.number,
+      decoration: InputDecoration(labelText: label),
+      autovalidateMode: AutovalidateMode.onUserInteraction,
+      validator: (text) {
+        final value = int.tryParse(text ?? '');
+        return value == null || value < min || value > max ? '请输入 $min 到 $max 之间的整数' : null;
+      },
+      onChanged: (text) {
+        final value = int.tryParse(text);
+        if (value == null || value < min || value > max) return;
+        apply(value);
+        _saveSettings();
+      },
+    );
+  }
+
   Future<void> _saveSettings() async {
     final s = widget.state;
+    final enabledChanged = s.syncEnabled != _syncEnabled;
     s.syncEnabled = _syncEnabled;
+    if (enabledChanged) widget.onScheduleChanged?.call();
     s.syncProvider = _syncProvider;
     s.mobileViewMode = _mobileViewMode;
     s.notificationsEnabled = _notificationsEnabled;
@@ -1844,6 +1909,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          Card(
+            margin: const EdgeInsets.only(bottom: 16),
+            child: ListTile(
+              leading: const Icon(Icons.widgets_outlined, color: MiuixColors.primary),
+              title: const Text('桌面组件关联纸片'),
+              subtitle: const Text('显示全部待办，或单独关联一张待办纸片或笔记'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                try {
+                  await CompanionService.update(widget.state);
+                  await CompanionService.channel.invokeMethod<void>('configureWidgets');
+                } catch (error) {
+                  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('无法打开组件设置：$error')));
+                }
+              },
+            ),
+          ),
           // View Mode Selector Card
           Card(child: Padding(padding: const EdgeInsets.all(15), child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1865,6 +1947,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   try {
                     final imported = await BackupTransfer.importPapers(widget.state);
                     if (context.mounted && imported) {
+                      widget.onImported?.call();
                       setState(() {});
                       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('纸片已合并导入。')));
                       await NotificationService.checkDueReminders(widget.state);
@@ -2018,9 +2101,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ],
                   ),
-                  const Text('与电脑端保持数据双向即时同步', style: TextStyle(fontSize: 12.5, color: MiuixColors.textSecondary)),
+                  const Text('下方两个开关不影响定时同步和手动刷新', style: TextStyle(fontSize: 12.5, color: MiuixColors.textSecondary)),
                   if (_syncEnabled) ...[
                     const Divider(height: 20, color: MiuixColors.divider),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('打开应用时同步'),
+                      subtitle: const Text('启动应用或从后台返回时同步'),
+                      value: widget.state.syncOnOpen,
+                      onChanged: (value) {
+                        setState(() => widget.state.syncOnOpen = value);
+                        _saveSettings();
+                      },
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('修改内容后同步'),
+                      subtitle: const Text('包括桌面组件中的待办勾选'),
+                      value: widget.state.syncOnChange,
+                      onChanged: (value) {
+                        setState(() => widget.state.syncOnChange = value);
+                        _saveSettings();
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    _intervalField('前台同步间隔（秒，30–3600）', widget.state.syncIntervalSeconds, 30, 3600, (value) {
+                      widget.state.syncIntervalSeconds = value;
+                      widget.onScheduleChanged?.call();
+                    }),
+                    const SizedBox(height: 12),
+                    _intervalField('后台同步间隔（分钟，15–120）', widget.state.syncBackgroundMinutes, 15, 120, (value) {
+                      widget.state.syncBackgroundMinutes = value;
+                    }),
+                    const SizedBox(height: 12),
                     const Text('同步协议', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: MiuixColors.textPrimary)),
                     const SizedBox(height: 8),
             const SizedBox(height: 8),

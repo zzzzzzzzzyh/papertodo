@@ -1,6 +1,19 @@
 <resources>
     <string name="widget_label">PaperTodo 待办</string><string name="widget_empty">点此打开 PaperTodo，添加或同步待办。</string>
-    <string name="widget_refresh">同步待办</string><string name="widget_complete">标记完成</string><string name="widget_undo">取消完成</string>
+    <string name="widget_refresh">刷新组件</string><string name="widget_complete">标记完成</string><string name="widget_undo">取消完成</string>
     <string name="reminder_channel">待办与到期提醒</string><string name="reminder_overdue">待办已逾期</string><string name="reminder_upcoming">待办即将到期</string>
     <color name="widget_surface">#FFFFFFFF</color><color name="widget_text">#FF222222</color><color name="widget_secondary">#FF5F6368</color>
+    <string name="widget_choose">切换关联纸片</string>
+    <string name="widget_pick_instance">选择桌面组件</string>
+    <string name="widget_instance">组件 %1$d · %2$s</string>
+    <string name="widget_all">全部待办纸片</string>
+    <string name="widget_todo">待办</string>
+    <string name="widget_note">笔记</string>
+    <string name="widget_empty_note">此笔记暂无内容</string>
+    <string name="widget_missing">关联纸片已失效</string>
+    <string name="widget_missing_hint">点此重新选择纸片</string>
+    <string name="widget_no_items">此纸片暂无待办</string>
+    <string name="widget_add_first">请先在系统桌面添加 PaperTodo 待办组件</string>
+    <string name="widget_retry">未能安排刷新，请稍后重试</string>
+    <string name="widget_refresh_requested">已请求刷新</string>
 </resources>

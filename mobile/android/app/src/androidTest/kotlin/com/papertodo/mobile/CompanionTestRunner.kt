@@ -39,6 +39,30 @@ class CompanionTestRunner : Instrumentation() {
             val todoItems = todo.getJSONArray("items")
             val item = (0 until todoItems.length()).map { todoItems.getJSONObject(it) }.first { it.optString("id") == "item" }
             val cache = JSONObject().put("papers", org.json.JSONArray().put(todo)).put("notificationsEnabled", false)
+            // Isolate selection checks from launcher-owned IDs in the integration package.
+            val widgets = intArrayOf(-101, -102)
+            val other = JSONObject().put("id", "other").put("items", org.json.JSONArray().put(
+                JSONObject().put("id", "only").put("text", "example")))
+            val note = JSONObject().put("id", "preview").put("type", "note").put("preview", "note preview")
+            val choices = org.json.JSONArray().put(todo).put(other).put(note)
+            CompanionCache.update(context, JSONObject().put("papers", choices).toString())
+            try {
+                val first = PaperTodoWidgetService.Factory(context, widgets[0])
+                val second = PaperTodoWidgetService.Factory(context, widgets[1])
+                WidgetPaperPicker.select(context, widgets[0], "other")
+                WidgetPaperPicker.select(context, widgets[1], null)
+                first.onDataSetChanged()
+                second.onDataSetChanged()
+                check(first.getCount() == 1 && second.getCount() == todoItems.length() + 1)
+                WidgetPaperPicker.select(context, widgets[0], "preview")
+                first.onDataSetChanged()
+                check(first.getCount() == 0 && WidgetPaperPicker.choices(context)["preview"]?.preview == "note preview")
+                WidgetPaperPicker.select(context, widgets[0], "missing")
+                first.onDataSetChanged()
+                check(first.getCount() == 0 && second.getCount() == todoItems.length() + 1)
+            } finally {
+                WidgetPaperPicker.clear(context, widgets)
+            }
             CompanionCache.update(context, cache.toString())
             CompanionCache.setDone(context, todo.getString("id"), item.getString("id"), true)
             check(CompanionCache.actions(context).length() == 1) { "Widget action not durable" }

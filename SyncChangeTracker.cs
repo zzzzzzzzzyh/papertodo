@@ -11,21 +11,30 @@ public sealed class SyncChangeTracker
         json.Remove("updatedAt");
         return SyncProtocol.Canonical(json);
     }
-    public void Capture(AppState state) => _baseline = Snapshot(state);
+    private Dictionary<string, long?> _paperOrder = new(StringComparer.Ordinal);
+    public void Capture(AppState state)
+    {
+        _baseline = Snapshot(state);
+        _paperOrder = state.Papers.ToDictionary(p => p.Id, p => p.PaperOrder, StringComparer.Ordinal);
+    }
     private static Dictionary<string, (string Content, long Time, string? Parent)> Snapshot(AppState state)
     {
         var snapshot = new Dictionary<string, (string, long, string?)>(StringComparer.Ordinal);
         foreach (var paper in state.Papers)
         {
-            snapshot["paper:" + paper.Id] = (Fingerprint(SyncProtocol.Paper(paper, false)), paper.UpdatedAt, null);
+            snapshot["paper:" + paper.Id] = (Fingerprint(SyncProtocol.PaperContent(paper)), paper.UpdatedAt, null);
             foreach (var item in paper.Items)
                 snapshot["item:" + item.Id] = (Fingerprint(SyncProtocol.Item(item)), item.UpdatedAt, paper.Id);
         }
         return snapshot;
     }
-    public void Update(AppState state)
+    public bool Update(AppState state)
     {
         var snapshot = Snapshot(state);
+        // A settings or window geometry save is not an edit of shared content.
+        var changed = _baseline.Count != snapshot.Count ||
+            snapshot.Any(e => !_baseline.TryGetValue(e.Key, out var old) || old.Content != e.Value.Content || old.Parent != e.Value.Parent) ||
+            state.Papers.Any(p => !_paperOrder.TryGetValue(p.Id, out var rank) || p.PaperOrder != rank);
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         foreach (var paper in state.Papers)
         {
@@ -46,5 +55,6 @@ public sealed class SyncChangeTracker
             else existing.DeletedAt = Math.Max(existing.DeletedAt, tombstone.DeletedAt);
         }
         Capture(state);
+        return changed;
     }
 }

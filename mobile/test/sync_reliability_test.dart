@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/models.dart';
+import 'package:mobile/companion_service.dart';
 import 'package:mobile/local_state_store.dart';
 import 'package:mobile/sync_service.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -14,6 +15,146 @@ class TestPaths extends PathProviderPlatform {
 }
 
 void main() {
+  test('Open and edit switches are independent local settings', () {
+    final state = AppState.fromJson({'syncEnabled': true});
+    expect(SyncTrigger.values.every(state.allowsSync), isTrue);
+    for (final open in [true, false]) {
+      for (final edit in [true, false]) {
+        state.syncOnOpen = open;
+        state.syncOnChange = edit;
+        final saved = AppState.fromJson(state.toJson());
+        expect(saved.allowsSync(SyncTrigger.open), open);
+        expect(saved.allowsSync(SyncTrigger.edit), edit);
+        expect(saved.allowsSync(SyncTrigger.periodic), isTrue);
+        expect(saved.allowsSync(SyncTrigger.manual), isTrue);
+        saved.syncEnabled = false;
+        expect(SyncTrigger.values.any(saved.allowsSync), isFalse);
+        expect(SyncJson.document(state).keys, isNot(contains('syncOnOpen')));
+        expect(SyncJson.document(state).keys, isNot(contains('syncOnChange')));
+      }
+    }
+  });
+
+  test('Widget data follows paper order and excludes deleted papers and credentials', () {
+    final state = AppState(syncWebDavPassword: 'private-token', papers: [
+      PaperData(id: 'todo', paperOrder: 1, items: [PaperItem(id: 'first'), PaperItem(id: 'gone', isDeleted: true)]),
+      PaperData(id: 'note', paperOrder: 0, type: 'note', content: '纸' * 800),
+      PaperData(id: 'removed', isDeleted: true),
+    ]);
+    final data = CompanionService.widgetData(state);
+    final papers = data['papers'] as List;
+    expect(papers.map((p) => p['id']), ['note', 'todo']);
+    expect(papers.first['preview'], '纸' * 600);
+    expect(papers.first['items'], isNull);
+    expect(papers.last['items'].length, 1);
+    expect(jsonEncode(data), isNot(contains('private-token')));
+  });
+
+  test('Reordering preserves independent content edits, legacy data and identity', () async {
+    final dir = await Directory.systemTemp.createTemp('paper-order-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/data.json');
+    await file.writeAsString('{"papers":[{"id":"z","updatedAt":10},{"id":"a","updatedAt":10}]}');
+    final store = LocalStateStore(file);
+    final local = await store.load();
+    expect(local.orderedPapers.map((p) => p.id), ['z', 'a']);
+    final first = local.papers.first;
+    final tracker = SyncChangeTracker()..capture(local);
+    local.movePaper(0, 1);
+    tracker.update(local);
+    expect(first.updatedAt, 10);
+    await store.save(local);
+    final restored = await store.load();
+    expect(restored.orderedPapers.map((p) => p.id), ['a', 'z']);
+    final legacy = SyncJson.parse('{"papers":[{"id":"z","title":"edited","updatedAt":20}]}');
+    final merged = DataMergeEngine.merge(legacy, SyncJson.parse(jsonEncode(SyncJson.document(restored))));
+    SyncJson.apply(local, merged.mergedState);
+    expect(local.orderedPapers.last, same(first));
+    expect(first.title, 'edited');
+    expect(first.paperOrder, 1);
+    expect(local.nextPaperOrder, 2);
+  });
+
+  test('Concurrent paper moves have a deterministic whole-list tie break', () {
+    final left = AppState(papers: [
+      PaperData(id: 'a', paperOrder: 1, paperOrderUpdatedAt: 5),
+      PaperData(id: 'b', paperOrder: 0, paperOrderUpdatedAt: 5),
+    ]);
+    final right = AppState.fromJson(left.toJson());
+    right.papers.first.paperOrder = 0;
+    right.papers.last.paperOrder = 1;
+    final merged = DataMergeEngine.merge(left, right).mergedState;
+    expect(merged.papers.map((p) => p.paperOrder), [0, 1]);
+    expect(SyncJson.document(merged), SyncJson.document(DataMergeEngine.merge(right, left).mergedState));
+  });
+
+  test('Sync intervals are local, bounded and backward compatible', () {
+    final state = AppState.fromJson({});
+    expect(state.syncIntervalSeconds, 300);
+    expect(state.syncBackgroundMinutes, 15);
+    state.syncIntervalSeconds = 90;
+    state.syncBackgroundMinutes = 45;
+    final restored = AppState.fromJson(state.toJson());
+    expect(restored.syncIntervalSeconds, 90);
+    expect(restored.syncBackgroundMinutes, 45);
+    expect(SyncJson.document(restored).keys, isNot(contains('syncIntervalSeconds')));
+    expect(SyncJson.document(restored).keys, isNot(contains('syncBackgroundMinutes')));
+    expect(AppState.fromJson({'syncIntervalSeconds': 0}).syncIntervalSeconds, 300);
+    expect(AppState.fromJson({'syncBackgroundMinutes': 121}).syncBackgroundMinutes, 15);
+  });
+
+  test('WebDAV creates missing directory, rechecks, then revalidates without downloading', () async {
+    final dir = await Directory.systemTemp.createTemp('papertodo-dav-');
+    final previous = PathProviderPlatform.instance;
+    PathProviderPlatform.instance = TestPaths(dir.path);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final methods = <String>[];
+    final conditions = <String?>[];
+    server.listen((request) async {
+      methods.add(request.method);
+      conditions.add(request.headers.value('if-none-match') ?? request.headers.value('if-match'));
+      await request.drain<void>();
+      final index = methods.length - 1;
+      const statuses = [409, 404, 201, 404, 201, 304, 304, 201];
+      request.response.statusCode = index < statuses.length ? statuses[index] : 500;
+      if (request.method == 'PUT') request.response.headers.set('etag', '"v1"');
+      await request.response.close();
+    });
+    try {
+      final state = AppState(syncEnabled: true, syncProvider: 'webdav',
+          syncWebDavUrl: 'http://127.0.0.1:${server.port}/dav/', papers: [PaperData(id: 'local')]);
+      for (var i = 0; i < 3; i++) {
+        if (i == 2) state.papers.first.title = 'changed';
+        final result = await SyncManager.sync(state);
+        expect(result.success, isTrue, reason: result.message);
+      }
+      expect(methods, ['GET', 'PROPFIND', 'MKCOL', 'GET', 'PUT', 'GET', 'GET', 'PUT']);
+      expect(conditions.skip(4), ['*', '"v1"', '"v1"', '"v1"']);
+    } finally {
+      PathProviderPlatform.instance = previous;
+      await server.close(force: true);
+      await dir.delete(recursive: true);
+    }
+  });
+
+  test('Persistent 409 does not permit creation over an existing remote', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final methods = <String>[];
+    server.listen((request) async {
+      methods.add(request.method);
+      request.response.statusCode = request.method == 'PROPFIND' ? 207 : 409;
+      await request.response.close();
+    });
+    try {
+      final provider = WebDavSyncProvider(url: 'http://127.0.0.1:${server.port}/dav/',
+          username: '', password: '', remotePath: '');
+      await expectLater(provider.downloadDataJson(), throwsA(isA<HttpException>()));
+      expect(methods, ['GET', 'PROPFIND', 'GET']);
+    } finally {
+      await server.close(force: true);
+    }
+  });
+
   test('Incoming deletion records are data changes, not configuration cancellation', () async {
     final dir = await Directory.systemTemp.createTemp('papertodo-tombstone-test-');
     final previous = PathProviderPlatform.instance;

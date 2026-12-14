@@ -499,6 +499,7 @@ public sealed partial class AppController : IDisposable
         var paperType = type == PaperTypes.Note ? PaperTypes.Note : PaperTypes.Todo;
         var paper = new PaperData
         {
+            PaperOrder = PaperOrdering.Next(State.Papers),
             Type = paperType,
             Title = PaperTitles.DefaultTitle(paperType, NextTitleNumber(paperType)),
             X = newX,
@@ -2533,7 +2534,8 @@ public sealed partial class AppController : IDisposable
         try
         {
             _saveTimer.Stop();
-            _syncChanges.Update(State);
+            var changed = _syncChanges.Update(State);
+            notifySync = notifySync && changed && State.SyncOnChange;
             var version = Interlocked.Increment(ref _saveVersion);
             var json = _store.SerializeState(State);
             if (sync)

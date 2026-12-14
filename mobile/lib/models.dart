@@ -90,6 +90,8 @@ class PaperData {
   Set<String>? presentSyncFields;
   List<dynamic> noteCanvasElements;
   String id;
+  int? paperOrder;
+  int paperOrderUpdatedAt;
   String type; // "todo" or "note"
   String title;
   String content;
@@ -101,6 +103,8 @@ class PaperData {
 
   PaperData({
     String? id,
+    this.paperOrder,
+    this.paperOrderUpdatedAt = 0,
     this.type = 'todo',
     this.title = '',
     this.content = '',
@@ -122,6 +126,8 @@ class PaperData {
         [];
     return PaperData(
       id: json['id'] as String? ?? const Uuid().v4().replaceAll('-', ''),
+      paperOrder: json['paperOrder'] as int?,
+      paperOrderUpdatedAt: json['paperOrderUpdatedAt'] as int? ?? 0,
       type: json['type'] as String? ?? 'todo',
       title: json['title'] as String? ?? '',
       content: json['content'] as String? ?? '',
@@ -137,6 +143,8 @@ class PaperData {
   Map<String, dynamic> toJson() {
     final map = <String, dynamic>{
       ...extraFields,
+      if (paperOrder != null) 'paperOrder': paperOrder,
+      if (paperOrderUpdatedAt != 0) 'paperOrderUpdatedAt': paperOrderUpdatedAt,
       'noteCanvasElements': noteCanvasElements,
       'isDeleted': isDeleted,
       'id': id,
@@ -186,7 +194,15 @@ class SyncTombstone {
   }
 }
 
+enum SyncTrigger { open, edit, periodic, manual }
+
 class AppState {
+  bool allowsSync(SyncTrigger trigger) => syncEnabled && switch (trigger) {
+    SyncTrigger.open => syncOnOpen,
+    SyncTrigger.edit => syncOnChange,
+    SyncTrigger.periodic || SyncTrigger.manual => true,
+  };
+
   Map<String, dynamic> extraFields = {};
   String? recoveryMessage;
   List<PaperData> papers;
@@ -194,6 +210,10 @@ class AppState {
 
   // Sync settings
   bool syncEnabled;
+  bool syncOnOpen;
+  bool syncOnChange;
+  int syncIntervalSeconds;
+  int syncBackgroundMinutes;
   String syncProvider; // "webdav", "s3", "custom"
   String syncWebDavUrl;
   String syncWebDavUsername;
@@ -217,6 +237,10 @@ class AppState {
     List<PaperData>? papers,
     List<SyncTombstone>? syncTombstones,
     this.syncEnabled = false,
+    this.syncOnOpen = true,
+    this.syncOnChange = true,
+    this.syncIntervalSeconds = 300,
+    this.syncBackgroundMinutes = 15,
     this.syncProvider = 'webdav',
     this.syncWebDavUrl = '',
     this.syncWebDavUsername = '',
@@ -237,6 +261,38 @@ class AppState {
     this.notifyOverdue = true,
   })  : papers = papers ?? [],
         syncTombstones = syncTombstones ?? [];
+
+  int get nextPaperOrder => papers.fold<int>(0, (next, paper) {
+    final rank = paper.paperOrder ?? -1;
+    return rank >= next ? rank + 1 : next;
+  });
+
+  void initializePaperOrder() {
+    var next = nextPaperOrder;
+    for (final paper in papers) {
+      paper.paperOrder ??= next++;
+    }
+  }
+
+  List<PaperData> get orderedPapers => [...papers]..sort((a, b) {
+    final order = (a.paperOrder ?? 0x7fffffffffffffff).compareTo(b.paperOrder ?? 0x7fffffffffffffff);
+    return order != 0 ? order : a.id.compareTo(b.id);
+  });
+
+  void movePaper(int from, int to) {
+    if (from == to) return;
+    final ordered = orderedPapers;
+    ordered.insert(to, ordered.removeAt(from));
+    var revision = DateTime.now().millisecondsSinceEpoch;
+    for (final paper in ordered) {
+      if (paper.paperOrderUpdatedAt >= revision) revision = paper.paperOrderUpdatedAt + 1;
+    }
+    for (var i = 0; i < ordered.length; i++) {
+      ordered[i].paperOrder = i;
+      ordered[i].paperOrderUpdatedAt = revision;
+      ordered[i].presentSyncFields?.addAll(['paperOrder', 'paperOrderUpdatedAt']);
+    }
+  }
 
   void recordDeletedItem(String itemId, [String? parentPaperId]) {
     if (itemId.isEmpty) return;
@@ -270,7 +326,15 @@ class AppState {
     return AppState(
       papers: papersList,
       syncTombstones: tombstonesList,
+      syncIntervalSeconds: switch (json['syncIntervalSeconds']) {
+        int s when s >= 30 && s <= 3600 => s, _ => 300,
+      },
+      syncBackgroundMinutes: switch (json['syncBackgroundMinutes']) {
+        int m when m >= 15 && m <= 120 => m, _ => 15,
+      },
       syncEnabled: json['syncEnabled'] as bool? ?? false,
+      syncOnOpen: json['syncOnOpen'] as bool? ?? true,
+      syncOnChange: json['syncOnChange'] as bool? ?? true,
       syncProvider: json['syncProvider'] as String? ?? 'webdav',
       syncWebDavUrl: json['syncWebDavUrl'] as String? ?? '',
       syncWebDavUsername: json['syncWebDavUsername'] as String? ?? '',
@@ -298,6 +362,10 @@ class AppState {
       'papers': papers.map((p) => p.toJson()).toList(),
       'syncTombstones': syncTombstones.map((t) => t.toJson()).toList(),
       'syncEnabled': syncEnabled,
+      'syncOnOpen': syncOnOpen,
+      'syncOnChange': syncOnChange,
+      'syncIntervalSeconds': syncIntervalSeconds,
+      'syncBackgroundMinutes': syncBackgroundMinutes,
       'syncProvider': syncProvider,
       'syncWebDavUrl': syncWebDavUrl,
       'syncWebDavUsername': syncWebDavUsername,
