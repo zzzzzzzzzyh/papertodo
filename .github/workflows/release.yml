@@ -142,7 +142,8 @@ jobs:
           "$signer" verify --print-certs "$apk" | tee "$RUNNER_TEMP/apk-certificate.txt"
           if grep -q 'CN=Android Debug' "$RUNNER_TEMP/apk-certificate.txt"; then echo 'Debug certificates cannot be released'; exit 1; fi
           expected_signer=8ef0da5c10e7cb895cca9dc6fddc8074c441bc2ba6a1db087a89faed77ddb058
-          actual_signer=$(awk -F': ' '/^Signer #1 certificate SHA-256 digest: / {print tolower($2)}' "$RUNNER_TEMP/apk-certificate.txt" | tr -d ':[:space:]')
+          # New build-tools report a signer per signature scheme, older builds use "Signer #1".
+          actual_signer=$(sed -nE 's/^([[:alnum:]]+ Signer:|Signer #[0-9]+) certificate SHA-256 digest: ([[:xdigit:]:]+)$/\2/p' "$RUNNER_TEMP/apk-certificate.txt" | tr 'A-F' 'a-f' | tr -d ':' | sort -u)
           if [ "$actual_signer" != "$expected_signer" ]; then echo "Unexpected Android certificate: $actual_signer"; exit 1; fi
           analyzer=$(find "$ANDROID_HOME/cmdline-tools" -name apkanalyzer -type f | sort -V | tail -n 1)
           if [ -z "$analyzer" ]; then echo 'Android apkanalyzer was not found'; exit 1; fi
