@@ -104,7 +104,7 @@ Release 只附两个文件：无需安装或另装运行库的 Windows x64 自�
 
 两个客户端通过质量检查、完成构建后才统一发布，源码与校验清单留在构建证据中。Android 正式包必须使用配置的正式证书，不允许静默回退到调试签名；独立 `.dev` 测试包、显式无签名验证包和旧证书迁移包都不能作为正式包发布。更换证书前必须保留可验证的数据备份，不能自动卸载用户现有应用。
 
-Android 分支版使用独立应用 ID `com.zzzzzzzzzyh.papertodo` 和本仓库的正式签名，允许与原版并存。保留同一个分支签名供后续覆盖升级。
+本仓库发布的 Android 应用名为 PaperTodo，使用独立应用 ID `com.zzzzzzzzzyh.papertodo` 和本仓库的正式签名，允许与原版并存。保留同一签名供后续覆盖升级。
 
 GitHub Release 签名优先读取 `PAPERTODO_*` secrets，同时兼容迁移仓库已有的 `ANDROID_KEYSTORE_BASE64/ANDROID_KEY_ALIAS/ANDROID_STORE_PASSWORD/ANDROID_KEY_PASSWORD`。这些兼容名称仍必须指向正式证书，不能改用调试签名绕过缺失或无效的配置。
 

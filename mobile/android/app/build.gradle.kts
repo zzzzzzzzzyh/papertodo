@@ -47,7 +47,7 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         testInstrumentationRunner = "com.papertodo.mobile.CompanionTestRunner"
-        manifestPlaceholders["appLabel"] = "PaperTodo 分支版"
+        manifestPlaceholders["appLabel"] = "PaperTodo"
     }
 
     signingConfigs {
