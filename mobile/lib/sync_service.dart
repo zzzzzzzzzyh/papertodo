@@ -2,7 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'models.dart';
 import 'local_state_store.dart';
 
@@ -409,8 +410,13 @@ class SyncManager {
   }
 
   static Future<File> getLocalDataFile() async {
-    final dir = await getApplicationDocumentsDirectory();
-    return File('${dir.path}/data.json');
+    final path = Platform.isAndroid
+        ? await const MethodChannel('com.papertodo.mobile/companion').invokeMethod<String>('applicationDocumentsPath')
+        : await PathProviderPlatform.instance.getApplicationDocumentsPath();
+    if (path == null || path.isEmpty) {
+      throw LocalStateLoadException('无法定位本地数据目录。');
+    }
+    return File('$path/data.json');
   }
 
   static Future<LocalStateStore> _store() async {
