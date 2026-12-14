@@ -132,19 +132,22 @@ jobs:
           PY
       - name: Build and verify signed APK
         working-directory: mobile
+        shell: bash
         run: |
           flutter pub get
           flutter build apk --release --no-pub
+          apk=build/app/outputs/flutter-apk/app-release.apk
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
-          test -n "$signer"
-          "$signer" verify --print-certs build/app/outputs/flutter-apk/app-release.apk > "$RUNNER_TEMP/apk-certificate.txt"
+          if [ -z "$signer" ]; then echo 'Android apksigner was not found'; exit 1; fi
+          "$signer" verify --print-certs "$apk" | tee "$RUNNER_TEMP/apk-certificate.txt"
           if grep -q 'CN=Android Debug' "$RUNNER_TEMP/apk-certificate.txt"; then echo 'Debug certificates cannot be released'; exit 1; fi
           expected_signer=8ef0da5c10e7cb895cca9dc6fddc8074c441bc2ba6a1db087a89faed77ddb058
-          actual_signer=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-certificate.txt")
-          test "$actual_signer" = "$expected_signer"
-          aapt="$(dirname "$signer")/aapt"
-          package_id=$("$aapt" dump badging build/app/outputs/flutter-apk/app-release.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
-          test "$package_id" = com.zzzzzzzzzyh.papertodo
+          actual_signer=$(awk -F': ' '/^Signer #1 certificate SHA-256 digest: / {print tolower($2)}' "$RUNNER_TEMP/apk-certificate.txt" | tr -d ':[:space:]')
+          if [ "$actual_signer" != "$expected_signer" ]; then echo "Unexpected Android certificate: $actual_signer"; exit 1; fi
+          analyzer=$(find "$ANDROID_HOME/cmdline-tools" -name apkanalyzer -type f | sort -V | tail -n 1)
+          if [ -z "$analyzer" ]; then echo 'Android apkanalyzer was not found'; exit 1; fi
+          package_id=$("$analyzer" manifest application-id "$apk")
+          if [ "$package_id" != com.zzzzzzzzzyh.papertodo ]; then echo "Unexpected Android package: $package_id"; exit 1; fi
           version=$(sed -n 's/^version: \([^+]*\).*/\1/p' pubspec.yaml)
           mkdir -p ../release
           cp build/app/outputs/flutter-apk/app-release.apk "../release/PaperTodo-android-v$version.apk"
