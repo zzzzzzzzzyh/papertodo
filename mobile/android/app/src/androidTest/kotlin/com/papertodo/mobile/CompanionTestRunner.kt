@@ -39,6 +39,10 @@ class CompanionTestRunner : Instrumentation() {
             val todoItems = todo.getJSONArray("items")
             val item = (0 until todoItems.length()).map { todoItems.getJSONObject(it) }.first { it.optString("id") == "item" }
             val cache = JSONObject().put("papers", org.json.JSONArray().put(todo)).put("notificationsEnabled", false)
+            check(WidgetTypography.forSize(110f, 110f) == WidgetTypography.MINI)
+            check(WidgetTypography.forSize(300f, 110f) == WidgetTypography.MINI)
+            check(WidgetTypography.forSize(215f, 185f) == WidgetTypography.REGULAR)
+            check(WidgetTypography.forSize(250f, 250f) == WidgetTypography.LARGE)
             // Isolate selection checks from launcher-owned IDs in the integration package.
             val widgets = intArrayOf(-101, -102)
             val other = JSONObject().put("id", "other").put("items", org.json.JSONArray().put(

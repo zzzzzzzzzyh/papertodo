@@ -12,6 +12,9 @@
             <ImageButton android:id="@+id/widget_choose" android:layout_width="40dp" android:layout_height="40dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless" android:src="@drawable/widget_choose"
                 android:contentDescription="@string/widget_settings" />
+            <ImageButton android:id="@+id/widget_add" android:layout_width="40dp" android:layout_height="40dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless" android:src="@drawable/widget_add"
+                android:scaleType="centerInside" android:visibility="gone" android:contentDescription="@string/widget_add_todo" />
             <ProgressBar android:id="@+id/widget_progress" style="?android:attr/progressBarStyleSmall"
                 android:layout_width="40dp" android:layout_height="40dp" android:padding="9dp"
                 android:indeterminate="true" android:indeterminateTint="#3575F0" android:visibility="gone"
@@ -28,6 +31,6 @@
         </FrameLayout>
         <TextView android:id="@+id/widget_preview" android:layout_width="match_parent" android:layout_height="0dp"
             android:layout_weight="1" android:visibility="gone" android:ellipsize="end" android:gravity="top|start"
-            android:paddingTop="9dp" android:paddingEnd="3dp" android:lineSpacingExtra="4dp" android:textColor="@color/widget_text" android:textSize="14sp" />
+            android:paddingTop="9dp" android:paddingEnd="3dp" android:lineSpacingMultiplier="1.28" android:textColor="@color/widget_text" android:textSize="14sp" />
     </LinearLayout>
 </FrameLayout>

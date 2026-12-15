@@ -2,6 +2,8 @@ package com.papertodo.mobile
 
 import android.os.Build
 import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Intent
 import java.io.ByteArrayOutputStream
 import androidx.core.app.ActivityCompat
@@ -10,6 +12,12 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        internal const val OPEN_WIDGET_ID = "openWidgetId"
+        internal const val ADD_WIDGET_TODO = "addWidgetTodo"
+    }
+
+    private var widgetNavigation: MethodChannel? = null
     private var cleanupCompanion: (() -> Unit)? = null
     private val permissionResults = mutableListOf<MethodChannel.Result>()
     private var transferResult: MethodChannel.Result? = null
@@ -22,6 +30,13 @@ class MainActivity : FlutterActivity() {
             flutterEngine,
             openWidgetPicker = { startActivity(Intent(this, WidgetPaperPicker::class.java)) }
         )
+        widgetNavigation = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.papertodo.mobile/widget_navigation")
+            .also { channel ->
+                channel.setMethodCallHandler { call, result ->
+                    if (call.method == "takePaper") result.success(takeWidgetPaper())
+                    else result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.papertodo.mobile/backup").setMethodCallHandler { call, result ->
             if (transferResult != null) { result.error("busy", "A file transfer is already open", null); return@setMethodCallHandler }
             when (call.method) {
@@ -68,6 +83,27 @@ class MainActivity : FlutterActivity() {
             CompanionNotifications.refresh(this)
         }
     }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // An unrelated launch must not replace a widget tap still waiting for Flutter.
+        if (intent.hasExtra(OPEN_WIDGET_ID)) {
+            setIntent(intent)
+            widgetNavigation?.invokeMethod("openPaper", null)
+        }
+    }
+
+    private fun takeWidgetPaper(): Map<String, Any?>? {
+        val launch = intent ?: return null
+        val id = launch.getIntExtra(OPEN_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        val add = launch.getBooleanExtra(ADD_WIDGET_TODO, false)
+        launch.removeExtra(OPEN_WIDGET_ID)
+        launch.removeExtra(ADD_WIDGET_TODO)
+        if (id == AppWidgetManager.INVALID_APPWIDGET_ID) return null
+        val widgets = AppWidgetManager.getInstance(this)
+            .getAppWidgetIds(ComponentName(this, PaperTodoWidget::class.java))
+        return if (id in widgets) mapOf("paperId" to WidgetPaperPicker.selected(this, id), "add" to add) else null
+    }
+
     override fun onStart() { super.onStart(); CompanionBridge.foreground = true }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -103,6 +139,8 @@ class MainActivity : FlutterActivity() {
     override fun onStop() { CompanionBridge.foreground = false; super.onStop() }
     override fun onDestroy() {
         super.onDestroy()
+        widgetNavigation?.setMethodCallHandler(null)
+        widgetNavigation = null
         cleanupCompanion?.invoke(); cleanupCompanion = null
     }
 }

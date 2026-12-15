@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/intl.dart';
 import 'models.dart';
@@ -92,13 +93,16 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late TabController _tabController;
+class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, WidgetsBindingObserver {
+  late final TabController _tabController;
+  late final TabController _compactTabs;
+  static const _widgetNavigation = MethodChannel('com.papertodo.mobile/widget_navigation');
   AppState _state = AppState();
   bool _isLoading = true;
   bool _isSyncing = false;
   String? _selectedPaperId;
   String? _compactPaperId;
+  Timer? _compactNoteSaveTimer;
   final _paperSearch = TextEditingController();
   Timer? _notificationTimer;
   Timer? _debounceSyncTimer;
@@ -114,6 +118,10 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     WidgetsBinding.instance.addObserver(this);
     CompanionService.listen(_consumeWidgetActions);
     _tabController = TabController(length: 3, vsync: this);
+    _compactTabs = TabController(length: 2, vsync: this);
+    _widgetNavigation.setMethodCallHandler((call) async {
+      if (call.method == 'openPaper') await _openWidgetPaper();
+    });
     _loadDataAndAutoSync();
     NotificationService.requestPermission();
     _notificationTimer = Timer.periodic(const Duration(minutes: 1), (_) {
@@ -135,7 +143,10 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   @override
   void dispose() {
     _tabController.dispose();
+    _compactTabs.dispose();
+    _widgetNavigation.setMethodCallHandler(null);
     _paperSearch.dispose();
+    _compactNoteSaveTimer?.cancel();
     _notificationTimer?.cancel();
     _debounceSyncTimer?.cancel();
     _pullTimer?.cancel();
@@ -152,6 +163,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       if (!mounted) return;
       setState(() { _state = state; _isLoading = false; _loadError = null; });
       _selectedPaperId = state.orderedPapers.firstOrNull?.id;
+      await _openWidgetPaper();
+      if (!mounted) return;
       _restartPullTimer();
       if (state.recoveryMessage != null) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(state.recoveryMessage!)));
@@ -165,11 +178,43 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState lifecycle) {
-    if (lifecycle == AppLifecycleState.paused) _wasInBackground = true;
+    if (lifecycle == AppLifecycleState.paused) {
+      _wasInBackground = true;
+      _flushCompactNoteSave();
+    }
     if (lifecycle == AppLifecycleState.resumed && _wasInBackground) {
       _wasInBackground = false;
       if (!_isLoading && _loadError == null) _resume();
     }
+  }
+
+  Future<void> _openWidgetPaper() async {
+    if (_isLoading || _loadError != null) return;
+    try {
+      final target = await _widgetNavigation.invokeMapMethod<String, dynamic>('takePaper');
+      if (!mounted || target == null) return;
+      final id = target['paperId'];
+      final add = target['add'] == true;
+      final paper = _state.papers.where((p) => p.id == id && !p.isDeleted).firstOrNull;
+      if (paper == null && !add) return;
+      _flushCompactNoteSave();
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      if (paper != null) _openWidgetPaperDetail(paper);
+      if (add) unawaited(_showAddTodoDialog(paper));
+    } on MissingPluginException {
+      // The widget entry point is Android-only.
+    } on PlatformException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('无法打开小组件关联纸片')),
+        );
+      }
+    }
+  }
+
+  void _openWidgetPaperDetail(PaperData paper) {
+    if (_state.mobileViewMode == 'compact') _compactTabs.index = paper.type == 'note' ? 1 : 0;
+    _openCompactPaper(paper);
   }
 
   Future<void> _resume() async {
@@ -315,7 +360,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
     final isBookmarkMode = _state.mobileViewMode == 'bookmark';
     final isCompact = _state.mobileViewMode == 'compact';
-    if (isCompact && _compactPaperId != null) {
+    if (_compactPaperId != null) {
       final paper = _state.papers.where((p) => p.id == _compactPaperId && !p.isDeleted).firstOrNull;
       if (paper != null) return _buildCompactDetail(paper);
     }
@@ -392,7 +437,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
               borderRadius: BorderRadius.circular(14),
             ),
             child: TabBar(
-              controller: _tabController,
+              controller: isCompact ? _compactTabs : _tabController,
               dividerColor: Colors.transparent,
               indicatorSize: TabBarIndicatorSize.tab,
               indicator: BoxDecoration(
@@ -410,10 +455,10 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
               unselectedLabelColor: MiuixColors.textSecondary,
               labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
               unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 13.5),
-              tabs: const [
-                Tab(height: 36, text: '全部'),
-                Tab(height: 36, text: '待办纸片'),
-                Tab(height: 36, text: '便签笔记'),
+              tabs: [
+                if (!isCompact) const Tab(height: 36, text: '全部'),
+                Tab(height: 36, text: isCompact ? '待办' : '待办纸片'),
+                Tab(height: 36, text: isCompact ? '便签' : '便签笔记'),
               ],
             ),
           ),
@@ -424,9 +469,9 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
           if (isCompact) _buildCompactSearch(),
           Expanded(
             child: TabBarView(
-              controller: _tabController,
+              controller: isCompact ? _compactTabs : _tabController,
               children: [
-                _buildContent(null),
+                if (!isCompact) _buildContent(null),
                 _buildContent('todo'),
                 _buildContent('note'),
               ],
@@ -876,11 +921,51 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     );
   }
 
+  void _changeCompactNote(PaperData paper, String content) {
+    if (paper.content == content) return;
+    paper.content = content;
+    _compactNoteSaveTimer?.cancel();
+    _compactNoteSaveTimer = Timer(const Duration(milliseconds: 550), () {
+      _compactNoteSaveTimer = null;
+      _saveAndNotify();
+    });
+  }
+
+  void _flushCompactNoteSave() {
+    final pending = _compactNoteSaveTimer;
+    if (pending == null) return;
+    pending.cancel();
+    _compactNoteSaveTimer = null;
+    _saveAndNotify();
+  }
+
   Widget _buildCompactDetail(PaperData paper) {
     final isTodo = paper.type == 'todo';
     final items = paper.items.where((item) => !item.isDeleted).toList();
-    void close() => setState(() => _compactPaperId = null);
+    void close() {
+      _flushCompactNoteSave();
+      setState(() => _compactPaperId = null);
+    }
 
+    final title = Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Semantics(
+        button: true,
+        hint: '修改标题',
+        child: InkWell(
+          onTap: () => _renamePaper(paper),
+          borderRadius: BorderRadius.circular(8),
+          child: Row(
+            children: [
+              Flexible(child: Text(_paperTitle(paper),
+                  style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w700, color: MiuixColors.textPrimary))),
+              const SizedBox(width: 8),
+              const Icon(Icons.edit_outlined, size: 17, color: MiuixColors.textSecondary),
+            ],
+          ),
+        ),
+      ),
+    );
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) { if (!didPop) close(); },
@@ -891,40 +976,72 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
           leading: BackButton(onPressed: close),
           actions: [
             if (!isTodo)
-              IconButton(tooltip: '编辑笔记', icon: const Icon(Icons.edit_outlined),
-                  onPressed: () => _editNoteContent(paper)),
+              TextButton(
+                onPressed: () {
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  _flushCompactNoteSave();
+                },
+                child: const Text('完成'),
+              ),
             PopupMenuButton<String>(
-              onSelected: (_) => _deletePaper(paper),
-              itemBuilder: (_) => const [PopupMenuItem(value: 'delete', child: Text('删除纸片'))],
+              onSelected: (action) {
+                if (action == 'rename') {
+                  _renamePaper(paper);
+                } else {
+                  _deletePaper(paper);
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'rename', child: Text('修改标题')),
+                PopupMenuItem(value: 'delete', child: Text('删除纸片')),
+              ],
             ),
           ],
         ),
-        body: ListView.builder(
-          key: ValueKey('compact-detail-${paper.id}'),
-          padding: const EdgeInsets.fromLTRB(22, 16, 22, 32),
-          itemCount: isTodo ? items.length + 2 : 2,
-          itemBuilder: (_, index) {
-            if (index == 0) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 18),
-                child: Text(_paperTitle(paper),
-                    style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w700, color: MiuixColors.textPrimary)),
-              );
-            }
-            if (!isTodo) {
-              return InkWell(
-                onTap: () => _editNoteContent(paper),
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 32),
-                  child: Text(paper.content.isEmpty ? '点按添加笔记正文' : paper.content,
-                      style: const TextStyle(fontSize: 17, height: 1.7, color: MiuixColors.textPrimary)),
+        body: isTodo
+            ? ReorderableListView.builder(
+                key: ValueKey('compact-detail-${paper.id}'),
+                padding: const EdgeInsets.fromLTRB(22, 16, 14, 32),
+                header: title,
+                footer: _buildFastAppendRow(paper),
+                itemCount: items.length,
+                buildDefaultDragHandles: false,
+                onReorderItem: (from, to) {
+                  if (from != to) _moveTodo(paper, items[from].id, items[to].id, after: from < to);
+                },
+                itemBuilder: (_, index) {
+                  final item = items[index];
+                  return Row(
+                    key: ValueKey(item.id),
+                    children: [
+                      Expanded(child: _buildTodoRow(paper, item)),
+                      ReorderableDragStartListener(
+                        index: index,
+                        child: const SizedBox.square(
+                          dimension: 40,
+                          child: Icon(Icons.drag_handle, size: 20, semanticLabel: '拖动待办排序'),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              )
+            : Padding(
+                padding: const EdgeInsets.fromLTRB(22, 16, 22, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    title,
+                    Expanded(
+                      child: _CompactNoteEditor(
+                        key: ValueKey(paper.id),
+                        content: paper.content,
+                        onChanged: (value) => _changeCompactNote(paper, value),
+                      ),
+                    ),
+                  ],
                 ),
-              );
-            }
-            if (index > items.length) return _buildFastAppendRow(paper);
-            return _buildTodoRow(paper, items[index - 1]);
-          },
-        ),
+              ),
       ),
     );
   }
@@ -982,11 +1099,17 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 PopupMenuButton<String>(
                   icon: const Icon(Icons.more_horiz, size: 20, color: MiuixColors.textSecondary),
                   onSelected: (val) {
-                    if (val == 'delete') {
+                    if (val == 'rename') {
+                      _renamePaper(paper);
+                    } else if (val == 'reorder') {
+                      _openCompactPaper(paper);
+                    } else if (val == 'delete') {
                       _deletePaper(paper);
                     }
                   },
                   itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'rename', child: Text('修改标题')),
+                    if (isTodo) const PopupMenuItem(value: 'reorder', child: Text('调整待办顺序')),
                     const PopupMenuItem(
                       value: 'delete',
                       child: Row(
@@ -1746,63 +1869,126 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     );
   }
 
-  Widget _buildFastAppendRow(PaperData paper) {
-    final controller = TextEditingController();
-    return Container(
-      margin: const EdgeInsets.only(top: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-      decoration: BoxDecoration(
-        color: MiuixColors.tagBg,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: TextField(
-              controller: controller,
-              decoration: const InputDecoration(
-                hintText: '添加新待办...',
-                hintStyle: TextStyle(fontSize: 13.5, color: MiuixColors.textSecondary),
-                border: InputBorder.none,
-                isDense: true,
-              ),
-              style: const TextStyle(fontSize: 14, color: MiuixColors.textPrimary),
-              onSubmitted: (text) {
-                if (text.trim().isNotEmpty) {
-                  setState(() {
-                    paper.items.add(PaperItem(
-                      text: text.trim(),
-                      order: paper.items.length,
-                    ));
-                    paper.updatedAt = DateTime.now().millisecondsSinceEpoch;
-                  });
-                  controller.clear();
-                  _saveAndNotify();
-                }
-              },
+  PaperData? _livePaper(String id) => _state.papers.where((p) => p.id == id && !p.isDeleted).firstOrNull;
+
+  void _addTodo(String paperId, String input) {
+    final paper = _livePaper(paperId);
+    final text = input.trim();
+    if (paper == null || paper.type != 'todo' || text.isEmpty) return;
+    final nextOrder = paper.items.fold<int>(0, (next, item) => item.order >= next ? item.order + 1 : next);
+    setState(() {
+      paper.items.add(PaperItem(text: text, order: nextOrder));
+      paper.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    });
+    _saveAndNotify();
+  }
+
+  void _moveTodo(PaperData paper, String sourceId, String targetId, {required bool after}) {
+    final live = _livePaper(paper.id);
+    if (live == null || sourceId == targetId) return;
+    final items = live.items;
+    final source = items.indexWhere((item) => item.id == sourceId && !item.isDeleted);
+    if (source < 0 || !items.any((item) => item.id == targetId && !item.isDeleted)) return;
+    setState(() {
+      final moved = items.removeAt(source);
+      final target = items.indexWhere((item) => item.id == targetId);
+      items.insert(target + (after ? 1 : 0), moved);
+      for (var index = 0; index < items.length; index++) {
+        items[index].order = index;
+        items[index].presentSyncFields?.add('order');
+      }
+    });
+    _saveAndNotify();
+  }
+
+  Future<void> _showAddTodoDialog(PaperData? selected) async {
+    final lists = _state.orderedPapers.where((p) => p.type == 'todo' && !p.isDeleted).toList();
+    if (lists.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请先新建一张待办纸片。')));
+      return;
+    }
+    if (selected != null && selected.type != 'todo') return;
+    var paperId = selected?.id ?? lists.first.id;
+    var draft = '';
+    final result = await showDialog<({String paperId, String text})>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, update) {
+        void submit() {
+          if (draft.trim().isNotEmpty) Navigator.pop(ctx, (paperId: paperId, text: draft));
+        }
+        return AlertDialog(
+          title: const Text('添加待办'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (selected == null && lists.length > 1)
+                  DropdownButton<String>(
+                    value: paperId,
+                    isExpanded: true,
+                    items: [for (final paper in lists) DropdownMenuItem(value: paper.id,
+                      child: Text(_paperTitle(paper), overflow: TextOverflow.ellipsis))],
+                    onChanged: (id) { if (id != null) update(() => paperId = id); },
+                  )
+                else
+                  Text(_paperTitle(selected ?? lists.first)),
+                TextField(
+                  autofocus: true,
+                  textInputAction: TextInputAction.done,
+                  decoration: const InputDecoration(labelText: '待办内容'),
+                  onChanged: (value) => draft = value,
+                  onSubmitted: (_) => submit(),
+                ),
+              ],
             ),
           ),
-          IconButton(
-            icon: const Icon(Icons.add_circle, color: MiuixColors.primary, size: 24),
-            onPressed: () {
-              final text = controller.text.trim();
-              if (text.isNotEmpty) {
-                setState(() {
-                  paper.items.add(PaperItem(
-                    text: text,
-                    order: paper.items.length,
-                  ));
-                  paper.updatedAt = DateTime.now().millisecondsSinceEpoch;
-                });
-                controller.clear();
-                _saveAndNotify();
-              }
-            },
-          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+            FilledButton(onPressed: submit, child: const Text('添加')),
+          ],
+        );
+      }),
+    );
+    if (!mounted || result == null) return;
+    final paper = _livePaper(result.paperId);
+    if (paper == null || paper.type != 'todo') return;
+    _addTodo(paper.id, result.text);
+    if (selected == null) _openWidgetPaperDetail(paper);
+  }
+
+  Future<void> _renamePaper(PaperData paper) async {
+    var draft = paper.title;
+    final title = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('修改标题'),
+        content: TextFormField(
+          initialValue: draft,
+          autofocus: true,
+          textInputAction: TextInputAction.done,
+          decoration: const InputDecoration(labelText: '纸片标题'),
+          onChanged: (text) => draft = text,
+          onFieldSubmitted: (text) => Navigator.pop(ctx, text.trim()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, draft.trim()), child: const Text('保存')),
         ],
       ),
     );
+    if (!mounted || title == null) return;
+    final live = _livePaper(paper.id);
+    if (live == null || live.title == title) return;
+    setState(() {
+      live.title = title;
+      live.presentSyncFields?.add('title');
+    });
+    _saveAndNotify();
   }
+
+  Widget _buildFastAppendRow(PaperData paper) =>
+      _FastTodoInput(key: ValueKey('append-${paper.id}'), onAdd: (text) => _addTodo(paper.id, text));
 
   void _deletePaper(PaperData paper) {
     showDialog(
@@ -1895,7 +2081,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
   void _showCreatePaperDialog() {
     final titleController = TextEditingController();
-    String selectedType = _state.mobileViewMode == 'compact' && _tabController.index == 2 ? 'note' : 'todo';
+    String selectedType = _state.mobileViewMode == 'compact' && _compactTabs.index == 1 ? 'note' : 'todo';
 
     showDialog(
       context: context,
@@ -1953,6 +2139,96 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       ),
     );
   }
+}
+
+class _FastTodoInput extends StatefulWidget {
+  const _FastTodoInput({super.key, required this.onAdd});
+  final ValueChanged<String> onAdd;
+
+  @override
+  State<_FastTodoInput> createState() => _FastTodoInputState();
+}
+
+class _FastTodoInputState extends State<_FastTodoInput> {
+  final _controller = TextEditingController();
+
+  void _submit() {
+    if (_controller.text.trim().isEmpty) return;
+    widget.onAdd(_controller.text);
+    _controller.clear();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Container(
+    margin: const EdgeInsets.only(top: 6),
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+    decoration: BoxDecoration(color: MiuixColors.tagBg, borderRadius: BorderRadius.circular(12)),
+    child: Row(
+      children: [
+        Expanded(child: TextField(
+          controller: _controller,
+          decoration: const InputDecoration(hintText: '添加新待办...', border: InputBorder.none, isDense: true),
+          style: const TextStyle(fontSize: 14, color: MiuixColors.textPrimary),
+          onSubmitted: (_) => _submit(),
+        )),
+        IconButton(tooltip: '添加待办', icon: const Icon(Icons.add_circle, color: MiuixColors.primary, size: 24),
+          onPressed: _submit),
+      ],
+    ),
+  );
+}
+
+class _CompactNoteEditor extends StatefulWidget {
+  const _CompactNoteEditor({super.key, required this.content, required this.onChanged});
+
+  final String content;
+  final ValueChanged<String> onChanged;
+
+  @override
+  State<_CompactNoteEditor> createState() => _CompactNoteEditorState();
+}
+
+class _CompactNoteEditorState extends State<_CompactNoteEditor> {
+  late final _controller = TextEditingController(text: widget.content);
+
+  @override
+  void didUpdateWidget(covariant _CompactNoteEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.content == oldWidget.content || _controller.text == widget.content) return;
+    final offset = _controller.selection.extentOffset.clamp(0, widget.content.length);
+    _controller.value = TextEditingValue(
+      text: widget.content,
+      selection: TextSelection.collapsed(offset: offset),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: _controller,
+    onChanged: widget.onChanged,
+    expands: true,
+    maxLines: null,
+    keyboardType: TextInputType.multiline,
+    textAlignVertical: TextAlignVertical.top,
+    style: const TextStyle(fontSize: 17, height: 1.7, color: MiuixColors.textPrimary),
+    decoration: const InputDecoration(
+      hintText: '输入笔记正文',
+      border: InputBorder.none,
+      isCollapsed: true,
+    ),
+  );
 }
 
 class SettingsScreen extends StatefulWidget {

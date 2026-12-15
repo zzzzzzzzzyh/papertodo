@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:mobile/main.dart';
@@ -47,22 +48,39 @@ void main() {
     await tester.pumpWidget(const PaperTodoApp());
     await finishLoading(tester);
     expect(find.byType(Checkbox), findsNothing);
+    expect(find.widgetWithText(Tab, '全部'), findsNothing);
+    expect(find.widgetWithText(Tab, '待办'), findsOneWidget);
+    await tester.tap(find.widgetWithText(Tab, '便签'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '会议');
     await tester.pumpAndSettle();
     expect(find.text('购物计划'), findsNothing);
     await tester.tap(find.text('项目记录'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('编辑笔记'), findsOneWidget);
-    expect(find.text('验收会议摘录'), findsOneWidget);
-    await tester.tap(find.byTooltip('编辑笔记'));
-    await tester.pumpAndSettle();
-    expect(find.byType(TextField), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.close).last);
-    await tester.pumpAndSettle();
+    final editor = find.byType(TextField);
+    expect(tester.widget<TextField>(editor).controller?.text, '验收会议摘录');
+    expect(find.byType(BottomSheet), findsNothing);
+    await tester.enterText(editor, '验收会议纪要\n第二行');
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
+    AppState? saved;
+    for (var i = 0; i < 80; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+      saved = await tester.runAsync<AppState?>(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+        if (!await file.exists()) return null;
+        return AppState.fromJson(jsonDecode(await file.readAsString()));
+      });
+      if (saved?.papers.first.content == '验收会议纪要\n第二行') break;
+    }
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+      await tester.pump();
+    }
+    expect(saved?.papers.first.content, '验收会议纪要\n第二行');
     expect(tester.widget<TextField>(find.byType(TextField)).controller?.text, '会议');
     await tester.tap(find.byTooltip('清除搜索'));
+    await tester.tap(find.widgetWithText(Tab, '待办'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('购物计划'));
     await tester.pumpAndSettle();
@@ -70,6 +88,79 @@ void main() {
     await tester.tap(find.text('购买牛奶'));
     await tester.pumpAndSettle();
     expect(find.text('编辑待办内容'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Widget opens the selected paper at startup and again while running', (tester) async {
+    const channel = MethodChannel('com.papertodo.mobile/widget_navigation');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    String? pending = 'note';
+    var add = false;
+    messenger.setMockMethodCallHandler(channel, (_) async {
+      final id = pending;
+      pending = null;
+      return id == null ? null : {'paperId': id, 'add': add};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final file = File('${directory.path}/data.json');
+    await tester.runAsync(() => file.writeAsString(jsonEncode(AppState(papers: [
+      PaperData(id: 'note', type: 'note', title: '关联笔记', content: '笔记正文'),
+      PaperData(id: 'todo', title: '关联待办', items: [PaperItem(id: 'item', text: '待办内容')]),
+    ]).toJson())));
+    await tester.pumpWidget(const PaperTodoApp());
+    await finishLoading(tester);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller?.text, '笔记正文');
+    expect(find.byType(BottomSheet), findsNothing);
+    await tester.tap(find.text('关联笔记'));
+    await tester.pumpAndSettle();
+    expect(find.text('修改标题'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, '改名后的笔记');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('改名后的笔记'), findsOneWidget);
+
+    pending = 'todo';
+    add = true;
+    await messenger.handlePlatformMessage(channel.name,
+      channel.codec.encodeMethodCall(const MethodCall('openPaper')), (_) {});
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '从小组件添加');
+    await tester.tap(find.text('添加'));
+    await tester.pumpAndSettle();
+
+    // Closing the add dialog leaves the associated paper open.
+    expect(find.text('关联待办'), findsOneWidget);
+    expect(find.text('待办内容'), findsOneWidget);
+    expect(find.text('从小组件添加'), findsOneWidget);
+    final list = tester.widget<ReorderableListView>(find.byType(ReorderableListView));
+    list.onReorderItem!(1, 0);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('从小组件添加')).dy,
+        lessThan(tester.getTopLeft(find.text('待办内容')).dy));
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(Tab, '全部'), findsOneWidget);
+    AppState? saved;
+    for (var i = 0; i < 100; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+      saved = await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+        return AppState.fromJson(jsonDecode(await file.readAsString()));
+      });
+      if (saved?.papers.where((p) => p.id == 'note').first.title == '改名后的笔记' &&
+          saved?.papers.where((p) => p.id == 'todo').first.items.first.text == '从小组件添加') {
+        break;
+      }
+    }
+    for (var i = 0; i < 6; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+      await tester.pump();
+    }
+    expect(saved?.papers.where((p) => p.id == 'note').first.title, '改名后的笔记');
+    final todos = saved?.papers.where((p) => p.id == 'todo').first.items;
+    expect(todos?.map((item) => item.text), ['从小组件添加', '待办内容']);
+    expect(todos?.map((item) => item.order), [0, 1]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
