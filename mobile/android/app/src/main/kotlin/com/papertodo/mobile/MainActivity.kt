@@ -19,12 +19,14 @@ class MainActivity : FlutterActivity() {
 
     private var widgetNavigation: MethodChannel? = null
     private var cleanupCompanion: (() -> Unit)? = null
+    private var knowledgeBridge: KnowledgeBridge? = null
     private val permissionResults = mutableListOf<MethodChannel.Result>()
     private var transferResult: MethodChannel.Result? = null
     private var exportText: String? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        knowledgeBridge = KnowledgeBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         cleanupCompanion = CompanionBridge.attach(
             applicationContext,
             flutterEngine,
@@ -104,7 +106,7 @@ class MainActivity : FlutterActivity() {
         return if (id in widgets) mapOf("paperId" to WidgetPaperPicker.selected(this, id), "add" to add) else null
     }
 
-    override fun onStart() { super.onStart(); CompanionBridge.foreground = true }
+    override fun onStart() { super.onStart(); CompanionBridge.foreground = true; knowledgeBridge?.setForeground(true) }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != 501 && requestCode != 502) return
@@ -136,11 +138,16 @@ class MainActivity : FlutterActivity() {
             } catch (error: Exception) { runOnUiThread { result.error("transfer", error.message, null) } }
         }.start()
     }
-    override fun onStop() { CompanionBridge.foreground = false; super.onStop() }
+    override fun onStop() { CompanionBridge.foreground = false; knowledgeBridge?.setForeground(false); super.onStop() }
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) knowledgeBridge?.releaseModel()
+    }
     override fun onDestroy() {
         super.onDestroy()
         widgetNavigation?.setMethodCallHandler(null)
         widgetNavigation = null
         cleanupCompanion?.invoke(); cleanupCompanion = null
+        knowledgeBridge?.close(); knowledgeBridge = null
     }
 }

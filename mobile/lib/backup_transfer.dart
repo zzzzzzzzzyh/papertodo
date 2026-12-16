@@ -13,8 +13,9 @@ class BackupTransfer {
     final text = await readBackup();
     if (text == null) return false;
     final imported = SyncJson.parse(text);
-    SyncJson.apply(state, DataMergeEngine.merge(state, imported).mergedState);
-    await SyncManager.saveLocalState(state);
+    final merged = DataMergeEngine.merge(state, imported).mergedState;
+    await SyncManager.saveLocalState(merged);
+    SyncJson.apply(state, DataMergeEngine.merge(state, merged).mergedState);
     return true;
   }
 }

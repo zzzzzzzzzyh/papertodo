@@ -23,6 +23,7 @@ public sealed class StateStore
     public string FilePath { get; } = Path.Combine(AppContext.BaseDirectory, "data.json");
     public string BackupPath { get; } = Path.Combine(AppContext.BaseDirectory, "data.backup.json");
     public string SyncBackupPath { get; } = Path.Combine(AppContext.BaseDirectory, "data.sync_backup.json");
+    public string KnowledgeUpgradeBackupPath { get; } = Path.Combine(AppContext.BaseDirectory, "data.pre_knowledge.json");
     public string CrashRecoveryPath { get; } = Path.Combine(AppContext.BaseDirectory, "data.crash_recovery.json");
     public string BackupsDirectory { get; } = Path.Combine(AppContext.BaseDirectory, "backups");
     private bool _preserveRecoveredLoadFilesOnNextSave;
@@ -166,6 +167,44 @@ public sealed class StateStore
             Normalize(state);
         }
         return state;
+    }
+
+    public void CreateKnowledgeUpgradeBackup(AppState state)
+    {
+        _writeLock.Wait();
+        try
+        {
+            if (File.Exists(KnowledgeUpgradeBackupPath))
+            {
+                VerifyKnowledgeUpgradeBackup(File.ReadAllText(KnowledgeUpgradeBackupPath));
+                return;
+            }
+
+            var json = JsonSerializer.Serialize(state, JsonOptions);
+            VerifyKnowledgeUpgradeBackup(json);
+            var temporary = KnowledgeUpgradeBackupPath + ".tmp";
+            using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                using var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false), leaveOpen: true);
+                writer.Write(json);
+                writer.Flush();
+                stream.Flush(flushToDisk: true);
+            }
+
+            VerifyKnowledgeUpgradeBackup(File.ReadAllText(temporary));
+            File.Move(temporary, KnowledgeUpgradeBackupPath, overwrite: false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    private static void VerifyKnowledgeUpgradeBackup(string json)
+    {
+        var backup = JsonSerializer.Deserialize<AppState>(json, JsonOptions);
+        if (backup?.Papers == null || backup.Papers.Any(p => p == null || p.Type == PaperTypes.Knowledge))
+            throw new InvalidDataException(nameof(KnowledgeUpgradeBackupPath));
     }
 
     public void CreateSyncBackup(AppState? snapshot = null)
@@ -564,10 +603,7 @@ public sealed class StateStore
                 paper.Id = NewUniqueId(usedPaperIds);
             }
 
-            if (paper.Type != PaperTypes.Note && paper.Type != PaperTypes.Todo)
-            {
-                paper.Type = PaperTypes.Todo;
-            }
+            paper.Type = PaperTypes.Normalize(paper.Type);
 
             if (paper.IsPinnedToDesktop)
             {
@@ -589,7 +625,8 @@ public sealed class StateStore
                 : paper.CapsuleMonitorDeviceName.Trim();
             paper.CapsuleMonitorDeviceName = WindowWorkAreaHelper.NormalizeQueueMonitorDeviceName(capsuleMonitorDeviceName);
 
-            paper.Title = PaperTitles.CleanCustomTitle(paper.Title, state.MaxTitleLength);
+            paper.Title = PaperTitles.CleanCustomTitle(paper.Title,
+                paper.Type == PaperTypes.Knowledge ? PaperTitles.MaxTitleLength : state.MaxTitleLength);
             paper.X = NormalizeCoordinate(paper.X, 120);
             paper.Y = NormalizeCoordinate(paper.Y, 120);
             if (double.IsNaN(paper.TextZoom) || double.IsInfinity(paper.TextZoom) || paper.TextZoom <= 0)
@@ -598,13 +635,14 @@ public sealed class StateStore
             }
             paper.TextZoom = Math.Clamp(Math.Round(paper.TextZoom, 1), 0.5, 1.5);
 
+            var defaultSize = PaperLayoutDefaults.DefaultSize(paper.Type);
             paper.Width = NormalizePaperDimension(
                 paper.Width,
-                paper.Type == PaperTypes.Note ? PaperLayoutDefaults.NoteDefaultWidth : PaperLayoutDefaults.TodoDefaultWidth,
+                defaultSize.Width,
                 PaperLayoutDefaults.MinWidth);
             paper.Height = NormalizePaperDimension(
                 paper.Height,
-                paper.Type == PaperTypes.Note ? PaperLayoutDefaults.NoteDefaultHeight : PaperLayoutDefaults.TodoDefaultHeight,
+                defaultSize.Height,
                 PaperLayoutDefaults.MinHeight);
 
             if (paper.UpdatedAt <= 0)
@@ -619,6 +657,22 @@ public sealed class StateStore
                 .ToList();
             paper.Content ??= "";
             NormalizeNoteCanvasElements(paper);
+            paper.KnowledgeNodes ??= new();
+            if (paper.Type == PaperTypes.Knowledge)
+            {
+                if (paper.KnowledgeNodes.Any(node => node == null || string.IsNullOrWhiteSpace(node.Id)) ||
+                    paper.KnowledgeNodes.Select(node => node.Id).Distinct(StringComparer.Ordinal).Count() != paper.KnowledgeNodes.Count)
+                    throw new InvalidDataException(nameof(PaperData.KnowledgeNodes));
+
+                foreach (var node in paper.KnowledgeNodes)
+                {
+                    node.Title ??= "";
+                    node.Content ??= "";
+                    node.Summary ??= "";
+                    node.TextVersion ??= new(StringComparer.Ordinal);
+                    node.MoveVersion ??= new(StringComparer.Ordinal);
+                }
+            }
             if (!state.UseCapsuleMode)
             {
                 paper.IsCollapsed = false;

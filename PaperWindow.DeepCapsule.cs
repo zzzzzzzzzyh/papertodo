@@ -324,6 +324,7 @@ public sealed partial class PaperWindow
     private void ActivateFromDeepCapsuleSlot()
     {
         CloseDeepCapsuleSlotContextMenu();
+        if (TryRaiseKnowledgeDialog()) return;
         if (TryRunScriptCapsule())
         {
             return;

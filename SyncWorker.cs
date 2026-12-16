@@ -14,7 +14,7 @@ public sealed class SyncWorker : IDisposable
     private readonly DispatcherTimer _periodicTimer;
     private readonly SemaphoreSlim _syncLock = new(1, 1);
     private bool _isDisposed;
-    private SyncSnapshot? _snapshot;
+    private readonly Dictionary<SyncChannel, SyncSnapshot?> _snapshots = new();
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _activeSync;
 
@@ -75,7 +75,7 @@ public sealed class SyncWorker : IDisposable
     public void OnSyncConfigChanged()
     {
         _activeSync?.Cancel();
-        _snapshot = null;
+        _snapshots.Clear();
         if (_controller.State.SyncEnabled)
         {
             RestartPeriodicTimer();
@@ -110,17 +110,31 @@ public sealed class SyncWorker : IDisposable
         try
         {
             SyncStateChanged?.Invoke(true, Strings.Get("SyncInProgress"));
-            using var provider = SyncProviderFactory.Create(_controller.State);
             using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             _activeSync = operation;
             var token = operation.Token;
 
-            provider.Revision.Cached = _snapshot;
-            for (var attempt = 0; ; attempt++)
+            var standard = await RunChannelAsync(SyncChannel.Standard, token);
+            var knowledge = await RunChannelAsync(SyncChannel.Knowledge, token);
+            var success = standard.Success && knowledge.Success &&
+                (!knowledge.Unavailable || !HasKnowledge(_controller.State));
+            var unavailableMessage = knowledge.Unavailable && HasKnowledge(_controller.State);
+            var message = (standard.Success, knowledge.Success, knowledge.Unavailable) switch
             {
-                try { return await SyncOnceAsync(provider, token); }
-                catch (SyncConflictException) when (attempt < 2) { provider.Revision.Cached = null; }
-            }
+                (true, true, false) => Strings.Get("SyncSuccess"),
+                (true, true, true) => Strings.Get(unavailableMessage ? "SyncKnowledgeUnavailable" : "SyncSuccess"),
+                (true, false, _) => string.Format(Strings.Get("SyncOnlyStandardSucceeded"), knowledge.Error),
+                (false, true, false) => string.Format(Strings.Get("SyncOnlyKnowledgeSucceeded"), standard.Error),
+                _ => string.Format(Strings.Get("SyncFailed"), string.Join(" / ", new[] { standard.Error,
+                    knowledge.Unavailable && !unavailableMessage ? null : knowledge.Error }
+                    .Where(error => !string.IsNullOrEmpty(error))))
+            };
+            if (standard.Success || knowledge.Success && !knowledge.Unavailable)
+                _controller.State.LastSyncTimeUtc = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            _controller.State.LastSyncStatus = message;
+            _controller.SaveNow(notifySync: false);
+            SyncStateChanged?.Invoke(false, message);
+            return new SyncTestResult(success, message);
         }
         catch (OperationCanceledException)
         {
@@ -142,83 +156,72 @@ public sealed class SyncWorker : IDisposable
         }
     }
 
-    private async Task<SyncTestResult> SyncOnceAsync(ISyncStorageProvider provider, CancellationToken token)
+    private async Task<(bool Success, bool Unavailable, string? Error)> RunChannelAsync(SyncChannel channel, CancellationToken token)
     {
-        // 1. Download remote data
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            using var provider = SyncProviderFactory.Create(_controller.State, channel);
+            if (channel == SyncChannel.Knowledge && provider is CustomHttpSyncProvider custom &&
+                !await custom.SupportsKnowledgeAsync(token))
+            {
+                _snapshots.Remove(channel);
+                return (true, true, Strings.Get("SyncKnowledgeUnavailable"));
+            }
+            provider.Revision.Cached = _snapshots.GetValueOrDefault(channel);
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    var remoteJson = await SyncOnceAsync(provider, channel, token);
+                    _snapshots[channel] = remoteJson == null ? null : provider.Revision.Snapshot(remoteJson);
+                    return (true, false, null);
+                }
+                catch (SyncConflictException) when (attempt < 2) { provider.Revision.Cached = null; }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
+        {
+            _snapshots.Remove(channel);
+            return (false, false, ex.Message);
+        }
+    }
+
+    private async Task<string?> SyncOnceAsync(ISyncStorageProvider provider, SyncChannel channel, CancellationToken token)
+    {
         var remoteJson = await provider.DownloadDataJsonAsync(token);
         token.ThrowIfCancellationRequested();
-        if (!_controller.State.SyncEnabled) return new SyncTestResult(false, "Sync is disabled");
         _controller.PrepareSyncState();
-
         var localState = _controller.State;
-        // Only a validated, previously synced document can take the fast path.
-        if (remoteJson != null && provider.Revision.NotModified
-            && SyncProtocol.Serialize(localState) == remoteJson)
-        {
-            return CompleteSync(provider, remoteJson);
-        }
-
-        AppState? remoteState = null;
+        var localJson = SyncProtocol.Serialize(localState, channel);
+        if (remoteJson != null && provider.Revision.NotModified && localJson == remoteJson) return remoteJson;
+        var needUpload = remoteJson == null;
         if (remoteJson != null)
         {
-            try
-            {
-                remoteState = SyncProtocol.Deserialize(remoteJson);
-            }
-            catch (Exception ex)
-            {
-                var msg = string.Format(Strings.Get("SyncFailed"), "Remote corrupted: " + ex.Message);
-                _controller.State.LastSyncStatus = msg;
-                SyncStateChanged?.Invoke(false, msg);
-                return new SyncTestResult(false, msg);
-            }
+            var remoteState = SyncProtocol.Deserialize(remoteJson, channel);
+            var mergeResult = DataMergeEngine.Merge(localState, remoteState, channel);
+            if (mergeResult.HasChangesToLocal) _controller.ApplySyncMergeResult(mergeResult.MergedState);
+            needUpload = mergeResult.HasChangesToRemote || SyncProtocol.NeedsRewrite(remoteJson);
         }
-
-        var needUpload = false;
-
-        if (remoteState != null)
+        else if (channel == SyncChannel.Knowledge && !HasKnowledge(localState))
         {
-            // 2. Merge local and remote
-            var mergeResult = DataMergeEngine.Merge(localState, remoteState);
-
-            if (mergeResult.HasChangesToLocal)
-            {
-                _controller.ApplySyncMergeResult(mergeResult.MergedState);
-            }
-
-            if (mergeResult.HasChangesToRemote || SyncProtocol.NeedsRewrite(remoteJson!))
-            {
-                needUpload = true;
-            }
-        }
-        else
-        {
-            // Remote has no data yet -> upload local data
-            needUpload = true;
+            return null;
         }
 
         if (needUpload)
         {
-            var jsonToUpload = SyncProtocol.Serialize(_controller.State);
+            var jsonToUpload = SyncProtocol.Serialize(_controller.State, channel);
             remoteJson = jsonToUpload;
             if (!await provider.UploadDataJsonAsync(jsonToUpload, token))
                 throw new InvalidOperationException("Remote storage did not confirm the upload.");
         }
 
         token.ThrowIfCancellationRequested();
-        return CompleteSync(provider, remoteJson!);
+        return remoteJson;
     }
 
-    private SyncTestResult CompleteSync(ISyncStorageProvider provider, string remoteJson)
-    {
-        _snapshot = provider.Revision.Snapshot(remoteJson);
-        _controller.State.LastSyncTimeUtc = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        _controller.State.LastSyncStatus = Strings.Get("SyncSuccess");
-        _controller.SaveNow(notifySync: false);
-
-        SyncStateChanged?.Invoke(false, Strings.Get("SyncSuccess"));
-        return new SyncTestResult(true, Strings.Get("SyncSuccess"));
-    }
+    private static bool HasKnowledge(AppState state) =>
+        state.Papers.Any(paper => paper.Type == PaperTypes.Knowledge) || state.SyncTombstones.Any(SyncProtocol.IsKnowledge);
 
     public void Dispose()
     {

@@ -22,7 +22,7 @@ public interface ISyncStorageProvider : IDisposable
 
 public static class SyncProviderFactory
 {
-    public static ISyncStorageProvider Create(AppState state)
+    public static ISyncStorageProvider Create(AppState state, SyncChannel channel = SyncChannel.Standard)
     {
         ArgumentNullException.ThrowIfNull(state);
 
@@ -34,15 +34,15 @@ public static class SyncProviderFactory
                 state.SyncS3Bucket,
                 state.SyncS3AccessKey,
                 state.SyncS3SecretKey,
-                state.SyncS3Region),
+                state.SyncS3Region, channel),
             SyncProviders.Custom => new CustomHttpSyncProvider(
                 state.SyncCustomServerUrl,
-                state.SyncCustomToken),
+                state.SyncCustomToken, channel),
             _ => new WebDavSyncProvider(
                 state.SyncWebDavUrl,
                 state.SyncWebDavUsername,
                 state.SyncWebDavPassword,
-                state.SyncWebDavRemotePath)
+                state.SyncWebDavRemotePath, channel: channel)
         };
     }
 }
@@ -56,10 +56,12 @@ public sealed class WebDavSyncProvider : ISyncStorageProvider
     private readonly string _remotePath;
     private bool _parentsChecked;
 
-    public WebDavSyncProvider(string url, string username, string password, string remotePath, HttpMessageHandler? handler = null)
+    public WebDavSyncProvider(string url, string username, string password, string remotePath, HttpMessageHandler? handler = null,
+        SyncChannel channel = SyncChannel.Standard)
     {
         _baseUrl = (url ?? "").Trim().TrimEnd('/');
         _remotePath = (string.IsNullOrWhiteSpace(remotePath) ? "/papertodo/data.json" : remotePath.Trim());
+        if (channel == SyncChannel.Knowledge) _remotePath += ".knowledge.json";
         if (!_remotePath.StartsWith('/'))
         {
             _remotePath = "/" + _remotePath;
@@ -222,14 +224,17 @@ public sealed class S3SyncProvider : ISyncStorageProvider
     private readonly string _region;
     private readonly HttpClient _client;
     private const string ObjectKey = "papertodo/data.json";
+    private readonly SyncChannel _channel;
 
-    public S3SyncProvider(string endpoint, string bucket, string accessKey, string secretKey, string region)
+    public S3SyncProvider(string endpoint, string bucket, string accessKey, string secretKey, string region,
+        SyncChannel channel = SyncChannel.Standard)
     {
         _endpoint = (endpoint ?? "").Trim().TrimEnd('/');
         _bucket = (bucket ?? "").Trim();
         _accessKey = (accessKey ?? "").Trim();
         _secretKey = secretKey ?? "";
         _region = string.IsNullOrWhiteSpace(region) ? "us-east-1" : region.Trim();
+        _channel = channel;
 
         _client = new HttpClient
         {
@@ -246,7 +251,8 @@ public sealed class S3SyncProvider : ISyncStorageProvider
         }
 
         // Support path-style S3 endpoint: https://endpoint/bucket/key
-        return new Uri($"{_endpoint}/{_bucket}/{ObjectKey}");
+        var key = _channel == SyncChannel.Knowledge ? ObjectKey + ".knowledge.json" : ObjectKey;
+        return new Uri($"{_endpoint}/{_bucket}/{key}");
     }
 
     public async Task<SyncTestResult> TestConnectionAsync(CancellationToken cancellationToken = default)
@@ -368,14 +374,17 @@ public sealed class CustomHttpSyncProvider : ISyncStorageProvider
     private readonly string _serverUrl;
     private readonly string _token;
     private readonly HttpClient _client;
+    private readonly SyncChannel _channel;
+    private string SyncPath => _channel == SyncChannel.Knowledge ? "/api/v1/sync/knowledge" : "/api/v1/sync";
 
-    public CustomHttpSyncProvider(string serverUrl, string token)
-        : this(serverUrl, token, new HttpClientHandler()) { }
+    public CustomHttpSyncProvider(string serverUrl, string token, SyncChannel channel = SyncChannel.Standard)
+        : this(serverUrl, token, new HttpClientHandler(), channel) { }
 
-    public CustomHttpSyncProvider(string serverUrl, string token, HttpMessageHandler handler)
+    public CustomHttpSyncProvider(string serverUrl, string token, HttpMessageHandler handler, SyncChannel channel = SyncChannel.Standard)
     {
         _serverUrl = (serverUrl ?? "").Trim().TrimEnd('/');
         _token = (token ?? "").Trim();
+        _channel = channel;
         _client = new HttpClient(handler)
         {
             Timeout = TimeSpan.FromSeconds(20)
@@ -396,6 +405,26 @@ public sealed class CustomHttpSyncProvider : ISyncStorageProvider
         return new Uri($"{_serverUrl}/{path.TrimStart('/')}");
     }
 
+    public async Task<bool> SupportsKnowledgeAsync(CancellationToken token = default)
+    {
+        using var response = await _client.GetAsync(GetApiUri("/api/v1/ping"), token);
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented)
+            return false;
+        response.EnsureSuccessStatusCode();
+        try
+        {
+            using var body = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
+            var root = body.RootElement;
+            return root.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                root.TryGetProperty("app", out var app) && app.ValueKind == System.Text.Json.JsonValueKind.String &&
+                app.GetString() == "PaperTodo.SyncServer" &&
+                root.TryGetProperty("capabilities", out var capabilities) &&
+                capabilities.ValueKind == System.Text.Json.JsonValueKind.Array &&
+                capabilities.EnumerateArray().Any(item => item.ValueKind == System.Text.Json.JsonValueKind.String && item.GetString() == "knowledge");
+        }
+        catch (System.Text.Json.JsonException) { return false; }
+    }
+
     public async Task<SyncTestResult> TestConnectionAsync(CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(_serverUrl))
@@ -405,11 +434,11 @@ public sealed class CustomHttpSyncProvider : ISyncStorageProvider
 
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, GetApiUri("/api/v1/sync"));
+            using var req = new HttpRequestMessage(HttpMethod.Get, GetApiUri(SyncPath));
             using var resp = await _client.SendAsync(req, cancellationToken);
             if (resp.IsSuccessStatusCode)
             {
-                SyncProtocol.Deserialize(await resp.Content.ReadAsStringAsync(cancellationToken));
+                SyncProtocol.Deserialize(await resp.Content.ReadAsStringAsync(cancellationToken), _channel);
                 return new SyncTestResult(true, Strings.Get("SyncConnectSuccess"));
             }
             if (resp.StatusCode == HttpStatusCode.Unauthorized || resp.StatusCode == HttpStatusCode.Forbidden)
@@ -441,7 +470,7 @@ public sealed class CustomHttpSyncProvider : ISyncStorageProvider
 
     public async Task<string?> DownloadDataJsonAsync(CancellationToken cancellationToken = default)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Get, GetApiUri("/api/v1/sync"));
+        using var req = new HttpRequestMessage(HttpMethod.Get, GetApiUri(SyncPath));
         Revision.ApplyRead(req);
         using var resp = await _client.SendAsync(req, cancellationToken);
         return await Revision.ReadAsync(resp, cancellationToken);
@@ -449,7 +478,7 @@ public sealed class CustomHttpSyncProvider : ISyncStorageProvider
 
     public async Task<bool> UploadDataJsonAsync(string json, CancellationToken cancellationToken = default)
     {
-        var req = new HttpRequestMessage(HttpMethod.Post, GetApiUri("/api/v1/sync"))
+        using var req = new HttpRequestMessage(HttpMethod.Post, GetApiUri(SyncPath))
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };

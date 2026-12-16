@@ -8,6 +8,9 @@ public static class PaperTypes
 {
     public const string Todo = "todo";
     public const string Note = "note";
+    public const string Knowledge = "knowledge";
+
+    public static string Normalize(string? type) => type is Note or Knowledge ? type : Todo;
 }
 
 public static class PaperLayoutDefaults
@@ -24,6 +27,13 @@ public static class PaperLayoutDefaults
 
     public const double NoteDefaultWidth = 320;
     public const double NoteDefaultHeight = 360;
+
+    public static (double Width, double Height) DefaultSize(string type) => type switch
+    {
+        PaperTypes.Knowledge => (390, 440),
+        PaperTypes.Note => (NoteDefaultWidth, NoteDefaultHeight),
+        _ => (TodoDefaultWidth, TodoDefaultHeight)
+    };
 }
 
 public static class WindowDisplayModes
@@ -293,6 +303,7 @@ public sealed class AppState
 
     // Sync tombstones for conflict-free deletion propagation
     public List<SyncTombstone> SyncTombstones { get; set; } = new();
+    public string KnowledgeActorId { get; set; } = Guid.NewGuid().ToString();
 
     public void RecordDeletedItem(string itemId, string? parentPaperId = null)
     {
@@ -334,6 +345,8 @@ public static class SyncProviders
 
 public sealed class SyncTombstone
 {
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtraFields { get; set; }
     public string Id { get; set; } = "";
     public string Type { get; set; } = "item"; // "paper" or "item"
 
@@ -341,6 +354,8 @@ public sealed class SyncTombstone
     public string? ParentPaperId { get; set; }
 
     public long DeletedAt { get; set; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    public Dictionary<string, long> DeleteVersion { get; set; } = new(StringComparer.Ordinal);
+    public List<KnowledgeNode> RecoveryNodes { get; set; } = new();
 }
 
 // State.Papers is also the local capsule queue. Only sort a separate display list.
@@ -407,6 +422,8 @@ public sealed class PaperData
     public List<PaperItem> Items { get; set; } = new();
     public string Content { get; set; } = "";
     public List<NoteCanvasElement> NoteCanvasElements { get; set; } = new();
+    public List<KnowledgeNode> KnowledgeNodes { get; set; } = new();
+    public List<KnowledgeConflict> KnowledgeConflicts { get; set; } = new();
 
     public long UpdatedAt { get; set; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 

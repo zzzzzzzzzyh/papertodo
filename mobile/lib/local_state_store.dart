@@ -20,6 +20,23 @@ class LocalStateStore {
   bool _blocked = false;
   LocalStateStore(this.file);
   File get backup => File('${file.path}.backup');
+  File get knowledgeUpgradeBackup => File('${file.path}.before-knowledge.json');
+  Future<String> _installationActor() async {
+    final path = Platform.isAndroid
+        ? await NativeStorageGate.channel.invokeMethod<String>('knowledgeActorPath')
+        : '${file.path}.knowledge-actor';
+    if (path == null || path.isEmpty) {
+      throw LocalStateLoadException('无法定位知识纸片的设备标识。');
+    }
+    final actorFile = File(path);
+    if (await actorFile.exists()) {
+      final actor = (await actorFile.readAsString()).trim();
+      if (RegExp(r'^[a-f0-9-]{36}$').hasMatch(actor)) return actor;
+    }
+    final actor = const Uuid().v4();
+    await _atomicWrite(actorFile, actor);
+    return actor;
+  }
 
   Future<T> _transaction<T>(Future<T> Function() action) {
     final result = _tail.then((_) async {
@@ -76,8 +93,9 @@ class LocalStateStore {
 
   Future<AppState> load() => _transaction(() async {
     final state = await _read();
-    if (state != null) return state;
-    final initial = AppState(papers: [PaperData(paperOrder: 0, title: '我的待办', items: [
+    final actor = await _installationActor();
+    if (state != null) return state..knowledgeActorId = actor;
+    final initial = AppState(knowledgeActorId: actor, papers: [PaperData(paperOrder: 0, title: '我的待办', items: [
       PaperItem(text: '欢迎使用 PaperTodo 手机端'),
       PaperItem(text: '在设置中配置云同步，与电脑保持一致'),
     ])]);
@@ -95,6 +113,21 @@ class LocalStateStore {
     }
   }
 
+  Future<void> _backupBeforeKnowledge(AppState? previous, AppState next) async {
+    if (previous == null || previous.papers.any((paper) => paper.type == 'knowledge') ||
+        previous.syncTombstones.any((entry) => entry.type.startsWith('knowledge')) ||
+        !(next.papers.any((paper) => paper.type == 'knowledge') ||
+          next.syncTombstones.any((entry) => entry.type.startsWith('knowledge')))) {
+      return;
+    }
+    if (!await knowledgeUpgradeBackup.exists()) {
+      final contents = jsonEncode(SyncJson.document(previous));
+      SyncJson.parse(contents);
+      await _atomicWrite(knowledgeUpgradeBackup, contents);
+    }
+    SyncJson.parse(await knowledgeUpgradeBackup.readAsString());
+  }
+
   Future<void> save(AppState state) {
     // Snapshot before entering the async queue, so callers cannot mutate a queued write.
     final snapshot = jsonEncode(state.toJson());
@@ -103,6 +136,7 @@ class LocalStateStore {
       if (_blocked) throw LocalStateLoadException('本地数据未恢复，保存已停止。');
       final requested = _decode(snapshot);
       final merged = existing == null ? requested : DataMergeEngine.merge(requested, existing).mergedState;
+      await _backupBeforeKnowledge(existing, merged);
       if (existing != null) await _atomicWrite(backup, jsonEncode(existing.toJson()));
       await _atomicWrite(file, const JsonEncoder.withIndent('  ').convert(merged.toJson()));
     });
@@ -110,7 +144,9 @@ class LocalStateStore {
 
   Future<AppState> restore(String contents) => _transaction(() async {
     // Only called after the user chooses a backup and confirms recovery.
-    final restored = SyncJson.parse(contents)..initializePaperOrder();
+    final restored = SyncJson.parse(contents)
+      ..knowledgeActorId = await _installationActor()
+      ..initializePaperOrder();
     final stamp = DateTime.now().microsecondsSinceEpoch;
     if (await file.exists()) await file.copy('${file.path}.before-restore-$stamp.json');
     if (await backup.exists()) await backup.copy('${backup.path}.before-restore-$stamp.json');

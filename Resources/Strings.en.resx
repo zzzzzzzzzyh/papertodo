@@ -986,4 +986,144 @@ When no system font is selected, papertodo.ttf or papertodo.otf in the app folde
   <data name="OutlineCompletedGroup" xml:space="preserve"><value>Completed ({0})</value></data>
   <data name="OutlineReminderEvery" xml:space="preserve"><value>(every {0} {1})</value></data>
   <data name="SyncInvalidEndpoint" xml:space="preserve"><value>The server did not return valid PaperTodo data. Check the full server URL and application path.</value></data>
+  <data name="SyncKnowledgeUnavailable" xml:space="preserve"><value>Regular content synced. This server does not support knowledge sync, so knowledge papers are stored on this device.</value></data>
+  <data name="SyncOnlyStandardSucceeded" xml:space="preserve"><value>Regular content synced. Knowledge sync failed ({0}).</value></data>
+  <data name="SyncOnlyKnowledgeSucceeded" xml:space="preserve"><value>Knowledge papers synced. Regular content sync failed ({0}).</value></data>
+  <data name="KnowledgeAccept" xml:space="preserve"><value>Accept</value></data>
+  <data name="KnowledgeAddChild" xml:space="preserve"><value>Add child</value></data>
+  <data name="KnowledgeAddRoot" xml:space="preserve"><value>Add under root</value></data>
+  <data name="KnowledgeAddSibling" xml:space="preserve"><value>Add sibling</value></data>
+  <data name="KnowledgeAiConnectionFailed" xml:space="preserve"><value>Couldn’t reach the AI service. Check the connection and try again.</value></data>
+  <data name="KnowledgeAiDisclosure" xml:space="preserve"><value>When AI organization is on, recording sends the note and up to eight candidate paths and excerpts to the configured service to choose a parent. A manually selected location takes precedence. Synced notes are never sent automatically.</value></data>
+  <data name="KnowledgeAiEnabled" xml:space="preserve"><value>Enable AI organization</value></data>
+  <data name="KnowledgeCorrecting" xml:space="preserve"><value>Requesting a corrected proposal…</value></data>
+  <data name="KnowledgeProposalCycle" xml:space="preserve"><value>The revised tree still contains a cycle. Nothing changed. Try a smaller branch.</value></data>
+  <data name="KnowledgeProposalReference" xml:space="preserve"><value>The revised proposal still has invalid or duplicate node references. Nothing changed. Try a smaller branch.</value></data>
+  <data name="KnowledgeProposalFormat" xml:space="preserve"><value>The revised proposal still has an invalid format. Nothing changed. Try a smaller branch.</value></data>
+  <data name="KnowledgeAiInvalid" xml:space="preserve"><value>The AI returned an invalid proposal. Try again.</value></data>
+  <data name="KnowledgeAiReady" xml:space="preserve"><value>The proposal is ready to preview.</value></data>
+  <data name="KnowledgeAnalyse" xml:space="preserve"><value>Analyze</value></data>
+  <data name="KnowledgeAnalysing" xml:space="preserve"><value>Analyzing selected entries…</value></data>
+  <data name="KnowledgeAnalysisMode" xml:space="preserve"><value>After recording</value></data>
+  <data name="KnowledgeApply" xml:space="preserve"><value>Apply</value></data>
+  <data name="KnowledgeArrangeBranch" xml:space="preserve"><value>Organize branch</value></data>
+  <data name="KnowledgeAutoPlace" xml:space="preserve"><value>Automatically place under a unique matching branch</value></data>
+  <data name="KnowledgeBackToResults" xml:space="preserve"><value>Back to results</value></data>
+  <data name="KnowledgeBackupFailed" xml:space="preserve"><value>Couldn’t create or verify the pre-upgrade backup. Check the data folder and try again.</value></data>
+  <data name="KnowledgeBatchCount" xml:space="preserve"><value>Organizing the selection in {0} batches.</value></data>
+  <data name="KnowledgeBeforeAfter" xml:space="preserve"><value>{0} → Proposed location {1}</value></data>
+  <data name="KnowledgeBranchTitle" xml:space="preserve"><value>Branch name</value></data>
+  <data name="KnowledgeCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="KnowledgeCanceled" xml:space="preserve"><value>Canceled.</value></data>
+  <data name="KnowledgeChoosePlace" xml:space="preserve"><value>Choose location</value></data>
+  <data name="KnowledgeClearKey" xml:space="preserve"><value>Clear saved key</value></data>
+  <data name="KnowledgeCollapse" xml:space="preserve"><value>Collapse</value></data>
+  <data name="KnowledgeConflicts" xml:space="preserve"><value>Review conflicts</value></data>
+  <data name="KnowledgeDelete" xml:space="preserve"><value>Delete node</value></data>
+  <data name="KnowledgeDeleteCount" xml:space="preserve"><value>Deleting this branch affects {0} nodes.</value></data>
+  <data name="KnowledgeDestination" xml:space="preserve"><value>Record under {0}</value></data>
+  <data name="KnowledgeDownloadFailed" xml:space="preserve"><value>Download or model verification failed. Try again.</value></data>
+  <data name="KnowledgeDownloadModel" xml:space="preserve"><value>Download model</value></data>
+  <data name="KnowledgeDownloadProgress" xml:space="preserve"><value>Downloading model ({0}%)…</value></data>
+  <data name="KnowledgeDuplicate" xml:space="preserve"><value>An entry with the same original text already exists.</value></data>
+  <data name="KnowledgeEdit" xml:space="preserve"><value>Edit node</value></data>
+  <data name="KnowledgeEmpty" xml:space="preserve"><value>Add your first entry below.</value></data>
+  <data name="KnowledgeEndpoint" xml:space="preserve"><value>Service URL</value></data>
+  <data name="KnowledgeExpand" xml:space="preserve"><value>Expand</value></data>
+  <data name="KnowledgeFit" xml:space="preserve"><value>Fit to window</value></data>
+  <data name="KnowledgeFocus" xml:space="preserve"><value>Focus this branch</value></data>
+  <data name="KnowledgeIndexProgress" xml:space="preserve"><value>Semantic index {0}/{1}</value></data>
+  <data name="KnowledgeInvalidMove" xml:space="preserve"><value>A node can’t be placed under itself or a descendant.</value></data>
+  <data name="KnowledgeInvalidProposal" xml:space="preserve"><value>The proposal contains an invalid location or a duplicate branch.</value></data>
+  <data name="KnowledgeKey" xml:space="preserve"><value>API key</value></data>
+  <data name="KnowledgeLimited" xml:space="preserve"><value>The service rate limit was reached. Try again later.</value></data>
+  <data name="KnowledgeLiteral" xml:space="preserve"><value>Text search and duplicate hints</value></data>
+  <data name="KnowledgeLocalOrganize" xml:space="preserve"><value>Choose the entries to move and name the new branch.</value></data>
+  <data name="KnowledgeLocate" xml:space="preserve"><value>Locate</value></data>
+  <data name="KnowledgeMakeBranch" xml:space="preserve"><value>Make a branch</value></data>
+  <data name="KnowledgeMap" xml:space="preserve"><value>Mind map</value></data>
+  <data name="KnowledgeMerge" xml:space="preserve"><value>Merge entries</value></data>
+  <data name="KnowledgeModeAutomatic" xml:space="preserve"><value>Ask AI automatically after saving</value></data>
+  <data name="KnowledgeModelFallback" xml:space="preserve"><value>The semantic model is unavailable. Text search is still available.</value></data>
+  <data name="KnowledgeModelInstalled" xml:space="preserve"><value>The local semantic model is installed.</value></data>
+  <data name="KnowledgeModelMissing" xml:space="preserve"><value>The local semantic model isn’t installed.</value></data>
+  <data name="KnowledgeModeLocal" xml:space="preserve"><value>Local suggestions only</value></data>
+  <data name="KnowledgeModeManual" xml:space="preserve"><value>Manual organization</value></data>
+  <data name="KnowledgeMore" xml:space="preserve"><value>More actions</value></data>
+  <data name="KnowledgeMove" xml:space="preserve"><value>Move node</value></data>
+  <data name="KnowledgeMoveConflict" xml:space="preserve"><value>This node has conflicting locations. Choose the one to keep.</value></data>
+  <data name="KnowledgeNewPaper" xml:space="preserve"><value>New knowledge paper</value></data>
+  <data name="KnowledgeNodeMenu" xml:space="preserve"><value>Node menu</value></data>
+  <data name="KnowledgeNodeTitle" xml:space="preserve"><value>Node title</value></data>
+  <data name="KnowledgeNoResults" xml:space="preserve"><value>No matching entries.</value></data>
+  <data name="KnowledgeOrganize" xml:space="preserve"><value>Organize</value></data>
+  <data name="KnowledgeOriginal" xml:space="preserve"><value>Original text</value></data>
+  <data name="KnowledgePapers" xml:space="preserve"><value>Knowledge papers</value></data>
+  <data name="KnowledgePending" xml:space="preserve"><value>To organize ({0})</value></data>
+  <data name="KnowledgePlaced" xml:space="preserve"><value>Placed under {0}</value></data>
+  <data name="KnowledgeProposedDestination" xml:space="preserve"><value>Destination</value></data>
+  <data name="KnowledgeRequiresParent" xml:space="preserve"><value>Select the new parent branches first</value></data>
+  <data name="KnowledgeApplySelected" xml:space="preserve"><value>Apply selected changes</value></data>
+  <data name="KnowledgeSelectChange" xml:space="preserve"><value>Select at least one change.</value></data>
+  <data name="KnowledgePreview" xml:space="preserve"><value>Preview proposal</value></data>
+  <data name="KnowledgePromote" xml:space="preserve"><value>Delete this node and promote its direct children</value></data>
+  <data name="KnowledgeProvider" xml:space="preserve"><value>Service provider</value></data>
+  <data name="KnowledgeProviderOllama" xml:space="preserve"><value>Ollama</value></data>
+  <data name="KnowledgeProviderOpenAi" xml:space="preserve"><value>OpenAI-compatible</value></data>
+  <data name="KnowledgeRangeDisclosure" xml:space="preserve"><value>Choose which entries to send to the AI service. The request includes the original text and relevant candidate paths.</value></data>
+  <data name="KnowledgeRangeTooLarge" xml:space="preserve"><value>This selection is too long. Select a smaller range and try again.</value></data>
+  <data name="KnowledgeRecord" xml:space="preserve"><value>Record a knowledge entry</value></data>
+  <data name="KnowledgeRecovery" xml:space="preserve"><value>Recoverable entries</value></data>
+  <data name="KnowledgeRelated" xml:space="preserve"><value>Related entries {0}</value></data>
+  <data name="KnowledgeRepair" xml:space="preserve"><value>The original location is unavailable. Choose a new location.</value></data>
+  <data name="KnowledgeRestore" xml:space="preserve"><value>Restore copies</value></data>
+  <data name="KnowledgeRetry" xml:space="preserve"><value>Retry</value></data>
+  <data name="KnowledgeReturn" xml:space="preserve"><value>Back</value></data>
+  <data name="KnowledgeSaveFailed" xml:space="preserve"><value>Saving failed. Your content is still available. Try again.</value></data>
+  <data name="KnowledgeSearch" xml:space="preserve"><value>Search</value></data>
+  <data name="KnowledgeSelectRange" xml:space="preserve"><value>Select the entries for this operation.</value></data>
+  <data name="KnowledgeSemantic" xml:space="preserve"><value>Local semantic search</value></data>
+  <data name="KnowledgeSend" xml:space="preserve"><value>Record</value></data>
+  <data name="KnowledgeServiceModel" xml:space="preserve"><value>Model name</value></data>
+  <data name="KnowledgeSettings" xml:space="preserve"><value>Knowledge settings</value></data>
+  <data name="KnowledgeSourceBoth" xml:space="preserve"><value>Text and meaning</value></data>
+  <data name="KnowledgeSourceCount" xml:space="preserve"><value>Entries ({0})</value></data>
+  <data name="KnowledgeSourceSemantic" xml:space="preserve"><value>Meaning</value></data>
+  <data name="KnowledgeSourceText" xml:space="preserve"><value>Text</value></data>
+  <data name="KnowledgeSplit" xml:space="preserve"><value>Split entry</value></data>
+  <data name="KnowledgeStale" xml:space="preserve"><value>Related content changed. Analyze it again.</value></data>
+  <data name="KnowledgeSuggested" xml:space="preserve"><value>Suggested location {0}</value></data>
+  <data name="KnowledgeSummary" xml:space="preserve"><value>Summary {0}</value></data>
+  <data name="KnowledgeSummaryLabel" xml:space="preserve"><value>Summary</value></data>
+  <data name="KnowledgeTestConnection" xml:space="preserve"><value>Test connection</value></data>
+  <data name="KnowledgeTesting" xml:space="preserve"><value>Testing connection…</value></data>
+  <data name="KnowledgeTestRequired" xml:space="preserve"><value>Test the connection before enabling AI organization.</value></data>
+  <data name="KnowledgeTestSucceeded" xml:space="preserve"><value>Connection test passed.</value></data>
+  <data name="KnowledgeTextConflict" xml:space="preserve"><value>This node has conflicting text. Choose the version to keep.</value></data>
+  <data name="KnowledgeTextOnly" xml:space="preserve"><value>Text only</value></data>
+  <data name="KnowledgeTitlePrefix" xml:space="preserve"><value>Knowledge </value></data>
+  <data name="KnowledgeTree" xml:space="preserve"><value>Tree</value></data>
+  <data name="KnowledgeUndo" xml:space="preserve"><value>Undo</value></data>
+  <data name="KnowledgeUndoConflict" xml:space="preserve"><value>An affected entry changed after this operation. Undo couldn’t be applied.</value></data>
+  <data name="KnowledgeUninstallModel" xml:space="preserve"><value>Remove model</value></data>
+  <data name="KnowledgeUseQuery" xml:space="preserve"><value>Record this query</value></data>
+  <data name="KnowledgeZoomIn" xml:space="preserve"><value>Zoom in</value></data>
+  <data name="KnowledgeZoomOut" xml:space="preserve"><value>Zoom out</value></data>
+  <data name="KnowledgeProviderDeepSeek" xml:space="preserve"><value>DeepSeek</value></data>
+  <data name="KnowledgeAiOrganize" xml:space="preserve"><value>Organize with AI</value></data>
+  <data name="KnowledgeBranchDisclosure" xml:space="preserve"><value>Select a branch to organize its descendants. Selecting a leaf organizes that node.</value></data>
+  <data name="KnowledgeNoChanges" xml:space="preserve"><value>AI suggested no changes.</value></data>
+  <data name="KnowledgeNodeText" xml:space="preserve"><value>Text</value></data>
+  <data name="KnowledgeOpAdd" xml:space="preserve"><value>Add</value></data>
+  <data name="KnowledgeOpModify" xml:space="preserve"><value>Edit</value></data>
+  <data name="KnowledgeOpMerge" xml:space="preserve"><value>Merge (replace source nodes)</value></data>
+  <data name="KnowledgeOpSplit" xml:space="preserve"><value>Split (replace source node)</value></data>
+  <data name="KnowledgePendingScope" xml:space="preserve"><value>Pending</value></data>
+  <data name="KnowledgeOpMove" xml:space="preserve"><value>Move</value></data>
+  <data name="KnowledgeServiceRejected" xml:space="preserve"><value>The service rejected the request. Check the model and service settings.</value></data>
+  <data name="KnowledgeServiceAuth" xml:space="preserve"><value>The service denied access. Check your API key and permissions.</value></data>
+  <data name="KnowledgeServiceBalance" xml:space="preserve"><value>The service account has insufficient balance or quota.</value></data>
+  <data name="KnowledgeServiceEndpoint" xml:space="preserve"><value>The endpoint or model could not be found. Check the URL and model name.</value></data>
+  <data name="KnowledgeServiceUnavailable" xml:space="preserve"><value>The service is temporarily unavailable. Try again later.</value></data>
+  <data name="KnowledgeServiceTimeout" xml:space="preserve"><value>The service request timed out. Try again.</value></data>
 </root>

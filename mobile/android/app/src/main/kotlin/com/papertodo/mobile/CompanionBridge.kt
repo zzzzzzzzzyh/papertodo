@@ -117,6 +117,7 @@ object CompanionBridge {
                 when (call.method) {
                     // Preserve the existing Flutter app_flutter directory on upgrades.
                     "applicationDocumentsPath" -> result.success(context.getDir("flutter", Context.MODE_PRIVATE).absolutePath)
+                    "knowledgeActorPath" -> result.success(File(context.noBackupFilesDir, "knowledge-actor").absolutePath)
                     "storageAcquire" -> CompanionStorageGate.acquire(owner, call.arguments as String, result)
                     "storageRelease" -> { CompanionStorageGate.release(owner, call.arguments as String); result.success(null) }
                     "isWidgetEdit" -> result.success(widgetEdit)

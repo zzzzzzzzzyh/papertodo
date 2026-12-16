@@ -1,6 +1,10 @@
 import 'dart:convert';
 import 'models.dart';
 
+part 'knowledge_sync.dart';
+
+enum SyncChannel { standard, knowledge }
+
 class SyncJson {
   static const devicePaperFields = {
     'x', 'y', 'width', 'height', 'isVisible', 'alwaysOnTop', 'isCollapsed',
@@ -21,6 +25,19 @@ class SyncJson {
       json.removeWhere((key, _) => !value.presentSyncFields!.contains(key));
     }
     json.removeWhere((key, _) => devicePaperFields.contains(key) || key == 'items');
+    json.remove('knowledgeNodes');
+    json.remove('knowledgeConflicts');
+    if (value.type == 'knowledge' && includeItems) {
+      if (value.presentSyncFields?.contains('knowledgeNodes') != false) {
+        final nodes = [...value.knowledgeNodes]..sort((a, b) => a.id.compareTo(b.id));
+        json['knowledgeNodes'] = nodes.map(KnowledgeSync.node).toList();
+      }
+      if (value.knowledgeConflicts.isNotEmpty) {
+        final conflicts = [...value.knowledgeConflicts]
+          ..sort((a, b) => KnowledgeSync.conflictKey(a).compareTo(KnowledgeSync.conflictKey(b)));
+        json['knowledgeConflicts'] = conflicts.map((conflict) => conflict.toJson()).toList();
+      }
+    }
     if (includeItems) {
       final items = [...value.items]..sort((a, b) => a.id.compareTo(b.id));
       json['items'] = items.map(item).toList();
@@ -33,14 +50,25 @@ class SyncJson {
         ..remove('paperOrderUpdatedAt');
 
   static String tombstoneKey(SyncTombstone t) => '${t.type}:${t.parentPaperId ?? ''}:${t.id}';
-  static Map<String, dynamic> document(AppState state) {
-    final papers = [...state.papers]..sort((a, b) => a.id.compareTo(b.id));
-    final tombstones = [...state.syncTombstones]
+  static bool isKnowledgeDeletion(SyncTombstone t) => t.type == 'knowledgePaper' || t.type == 'knowledgeNode';
+  static bool _inChannel(bool knowledge, SyncChannel? channel) =>
+      channel == null || knowledge == (channel == SyncChannel.knowledge);
+
+  static Map<String, dynamic> document(AppState state, {SyncChannel? channel}) {
+    final papers = state.papers.where((p) => _inChannel(p.type == 'knowledge', channel)).toList()
+      ..sort((a, b) => a.id.compareTo(b.id));
+    final tombstones = state.syncTombstones.where((t) => _inChannel(isKnowledgeDeletion(t), channel)).toList()
       ..sort((a, b) => tombstoneKey(a).compareTo(tombstoneKey(b)));
     return {
-      'schemaVersion': 1,
+      'schemaVersion': channel == SyncChannel.knowledge ||
+          channel == null && (papers.any((p) => p.type == 'knowledge') || tombstones.any(isKnowledgeDeletion)) ? 2 : 1,
       'papers': papers.map((p) => paper(p)).toList(),
-      'syncTombstones': tombstones.map((t) => t.toJson()).toList(),
+      'syncTombstones': tombstones.map((t) {
+        final json = t.toJson();
+        if (t.type != 'knowledgeNode' && t.deleteVersion.isEmpty) json.remove('deleteVersion');
+        if (t.recoveryNodes.isEmpty) json.remove('recoveryNodes');
+        return json;
+      }).toList(),
     };
   }
   static void validate(Map<String, dynamic> root) {
@@ -59,19 +87,36 @@ class SyncJson {
           throw const FormatException('待办标识缺失或重复，原数据未修改。');
         }
       }
+      if (raw['type'] == 'knowledge' && raw.containsKey('knowledgeNodes') && raw['knowledgeNodes'] is! List ||
+          raw['knowledgeNodes'] != null && raw['knowledgeNodes'] is! List) {
+        throw const FormatException('知识节点列表格式无效。');
+      }
+      final nodeIds = <String>{};
+      for (final node in raw['knowledgeNodes'] as List? ?? []) {
+        if (node is! Map || node['id'] is! String || (node['id'] as String).trim().isEmpty ||
+            !nodeIds.add(node['id'] as String)) {
+          throw const FormatException('知识节点标识缺失或重复，原数据未修改。');
+        }
+      }
     }
     if (root['syncTombstones'] != null && root['syncTombstones'] is! List) {
       throw const FormatException('删除记录格式无效。');
     }
   }
-  static AppState parse(String text) {
+  static AppState parse(String text, {SyncChannel? channel}) {
     final root = Map<String, dynamic>.from(jsonDecode(text) as Map);
     validate(root);
+    if (channel == SyncChannel.knowledge && root['schemaVersion'] != 2) {
+      throw const FormatException('知识同步版本不受支持。');
+    }
     final state = AppState.fromJson({'papers': root['papers'], 'syncTombstones': root['syncTombstones'] ?? []});
     final papers = root['papers'] as List;
     for (var n = 0; n < state.papers.length; n++) {
       final raw = Map<String, dynamic>.from(papers[n] as Map);
       final p = state.papers[n];
+      if (!_inChannel(p.type == 'knowledge', channel)) {
+        throw const FormatException('纸片属于另一条同步通道。');
+      }
       p.presentSyncFields = raw.keys.toSet();
       p.updatedAt = raw['updatedAt'] as int? ?? 0;
       final items = raw['items'] as List? ?? [];
@@ -80,6 +125,18 @@ class SyncJson {
         p.items[i].presentSyncFields = itemRaw.keys.toSet();
         p.items[i].updatedAt = itemRaw['updatedAt'] as int? ?? p.updatedAt;
       }
+      final nodes = raw['knowledgeNodes'] as List? ?? [];
+      for (var i = 0; i < p.knowledgeNodes.length; i++) {
+        final node = Map<String, dynamic>.from(nodes[i] as Map);
+        p.knowledgeNodes[i].presentSyncFields = node.keys.toSet();
+      }
+    }
+    if (state.syncTombstones.any((t) => !_inChannel(isKnowledgeDeletion(t), channel))) {
+      throw const FormatException('删除记录属于另一条同步通道。');
+    }
+    if (state.syncTombstones.any((t) => isKnowledgeDeletion(t) &&
+        (t.id.trim().isEmpty || t.type == 'knowledgeNode' && (t.parentPaperId?.trim().isEmpty ?? true)))) {
+      throw const FormatException('知识删除记录缺少节点或纸片标识。');
     }
     return state;
   }
@@ -128,6 +185,34 @@ class SyncJson {
           ..presentSyncFields = null;
         return item;
       }).toList();
+      final oldNodes = {for (final node in target.knowledgeNodes) node.id: node};
+      target.knowledgeNodes = incoming.knowledgeNodes.map((value) {
+        final node = oldNodes[value.id] ?? KnowledgeNode(id: value.id);
+        return node
+          ..parentId = value.parentId
+          ..order = value.order
+          ..placement = value.placement
+          ..title = value.title
+          ..content = value.content
+          ..summary = value.summary
+          ..textVersion = Map.of(value.textVersion)
+          ..moveVersion = Map.of(value.moveVersion)
+          ..extraFields = cloneMap(value.extraFields)
+          ..presentSyncFields = null;
+      }).toList();
+      final oldElements = <Object?, Map>{
+        for (final element in target.noteCanvasElements.whereType<Map>())
+          if (element['id'] != null) element['id']: element,
+      };
+      final elements = (jsonDecode(jsonEncode(incoming.noteCanvasElements)) as List).map((value) {
+        final element = value is Map ? oldElements[value['id']] : null;
+        if (element == null || value is! Map) return value;
+        if (element is Map<String, String>) {
+          if (value.entries.any((entry) => entry.key is! String || entry.value is! String)) return value;
+          return element..clear()..addAll(value.cast<String, String>());
+        }
+        return element..clear()..addAll(value);
+      }).toList();
       target
         ..paperOrder = incoming.paperOrder
         ..paperOrderUpdatedAt = incoming.paperOrderUpdatedAt
@@ -136,7 +221,8 @@ class SyncJson {
         ..content = incoming.content
         ..updatedAt = incoming.updatedAt
         ..isDeleted = incoming.isDeleted
-        ..noteCanvasElements = jsonDecode(jsonEncode(incoming.noteCanvasElements)) as List
+        ..noteCanvasElements = elements
+        ..knowledgeConflicts = incoming.knowledgeConflicts.map((c) => KnowledgeConflict.fromJson(cloneMap(c.toJson()))).toList()
         ..extraFields = cloneMap(incoming.extraFields)
         ..presentSyncFields = null;
       return target;
@@ -146,19 +232,33 @@ class SyncJson {
 }
 
 class DataMergeEngine {
-  static DataMergeResult merge(AppState local, AppState remote) {
+  static DataMergeResult merge(AppState local, AppState remote, {SyncChannel? channel}) {
     final tombstones = <String, SyncTombstone>{};
     void add(SyncTombstone t) {
-      if (t.id.isEmpty || !{'paper', 'item'}.contains(t.type)) return;
+      if (t.id.isEmpty) return;
       final key = SyncJson.tombstoneKey(t);
-      if (tombstones[key] == null || tombstones[key]!.deletedAt < t.deletedAt) {
-        tombstones[key] = SyncTombstone.fromJson(t.toJson());
+      final previous = tombstones[key];
+      if (previous == null) {
+        tombstones[key] = SyncTombstone.fromJson(SyncJson.cloneMap(t.toJson()));
+        return;
       }
+      tombstones[key] = SyncTombstone.fromJson(
+          SyncJson.mergeFields(previous.toJson(), t.toJson(), previous.deletedAt, t.deletedAt))
+        ..deleteVersion = KnowledgeSync.join([previous.deleteVersion, t.deleteVersion])
+        ..recoveryNodes = KnowledgeSync.recoveryUnion([
+          ...previous.recoveryNodes,
+          ...SyncTombstone.fromJson(SyncJson.cloneMap(t.toJson())).recoveryNodes,
+        ]);
     }
     for (final state in [local, remote]) {
       for (final t in state.syncTombstones) { add(t); }
       for (final p in state.papers) {
-        if (p.isDeleted) add(SyncTombstone(id: p.id, type: 'paper', deletedAt: p.updatedAt));
+        final paperChannel = p.type == 'knowledge' ? SyncChannel.knowledge : SyncChannel.standard;
+        if (channel != null && paperChannel != channel) continue;
+        if (p.isDeleted) {
+          add(SyncTombstone(id: p.id,
+            type: p.type == 'knowledge' ? 'knowledgePaper' : 'paper', deletedAt: p.updatedAt));
+        }
         for (final i in p.items.where((i) => i.isDeleted)) {
           add(SyncTombstone(id: i.id, parentPaperId: p.id, deletedAt: i.updatedAt));
         }
@@ -186,7 +286,16 @@ class DataMergeEngine {
     for (final id in {...locals.keys, ...remotes.keys}) {
       final a = locals[id];
       final b = remotes[id];
-      if (deleted('paper', id, null, max(a?.updatedAt ?? 0, b?.updatedAt ?? 0))) continue;
+      final knowledge = (a ?? b!).type == 'knowledge';
+      if (a != null && b != null && (a.type == 'knowledge') != (b.type == 'knowledge')) {
+        throw const FormatException('同一纸片出现在两条同步通道中。');
+      }
+      final paperChannel = knowledge ? SyncChannel.knowledge : SyncChannel.standard;
+      if (channel != null && paperChannel != channel) {
+        if (a != null) papers.add(PaperData.fromJson(SyncJson.cloneMap(a.toJson())));
+        continue;
+      }
+      if (!knowledge && deleted('paper', id, null, max(a?.updatedAt ?? 0, b?.updatedAt ?? 0))) continue;
       final fields = a != null && b != null
           ? SyncJson.mergeFields(SyncJson.paperContent(a),
               SyncJson.paperContent(b), a.updatedAt, b.updatedAt)
@@ -199,6 +308,11 @@ class DataMergeEngine {
         p.paperOrderUpdatedAt = b.paperOrderUpdatedAt;
       }
       p.isDeleted = false;
+      if (knowledge) {
+        KnowledgeSync.merge(p, a, b, tombstones);
+        if (!tombstones.containsKey('knowledgePaper::$id')) papers.add(p);
+        continue;
+      }
       final ai = {for (final i in a?.items ?? <PaperItem>[]) i.id: i};
       final bi = {for (final i in b?.items ?? <PaperItem>[]) i.id: i};
       final items = <PaperItem>[];
@@ -222,17 +336,52 @@ class DataMergeEngine {
     final merged = AppState.fromJson(SyncJson.cloneMap(local.toJson()))
       ..papers = papers
       ..syncTombstones = tombstones.values.toList();
-    final content = SyncJson.canonical(SyncJson.document(merged));
+    final content = SyncJson.canonical(SyncJson.document(merged, channel: channel));
     return DataMergeResult(
       mergedState: merged,
-      hasChangesToLocal: content != SyncJson.canonical(SyncJson.document(local)),
-      hasChangesToRemote: content != SyncJson.canonical(SyncJson.document(remote)),
+      hasChangesToLocal: content != SyncJson.canonical(SyncJson.document(local, channel: channel)),
+      hasChangesToRemote: content != SyncJson.canonical(SyncJson.document(remote, channel: channel)),
     );
   }
 }
 
+typedef _KnowledgeSnapshot = ({
+  String text,
+  String move,
+  Map<String, int> textVersion,
+  Map<String, int> moveVersion,
+  String textConflicts,
+  String moveConflicts,
+});
+
 class SyncChangeTracker {
   Map<String, ({String content, int time, String? parent})> _baseline = {};
+  Map<(String, String), _KnowledgeSnapshot> _knowledge = {};
+  Map<(String, String), _KnowledgeSnapshot> _knowledgeState(AppState state) {
+    final entries = <(String, String), _KnowledgeSnapshot>{};
+    for (final paper in state.papers.where((p) => p.type == 'knowledge')) {
+      final conflicts = <(String, String), List<String>>{};
+      for (final conflict in paper.knowledgeConflicts) {
+        (conflicts[(conflict.nodeId, conflict.kind)] ??= []).add(KnowledgeSync.conflictKey(conflict));
+      }
+      for (final node in paper.knowledgeNodes) {
+        String groupConflicts(String kind) =>
+            ((conflicts[(node.id, kind)] ?? <String>[])..sort()).join('\n');
+        entries[(paper.id, node.id)] = (
+          text: SyncJson.canonical(KnowledgeSync.group(node, 'text')),
+          move: SyncJson.canonical(KnowledgeSync.group(node, 'move')),
+          textVersion: Map.of(node.textVersion),
+          moveVersion: Map.of(node.moveVersion),
+          textConflicts: groupConflicts('text'),
+          moveConflicts: groupConflicts('move'),
+        );
+      }
+    }
+    return entries;
+  }
+
+  String _paperKey(PaperData paper) => '${paper.type == 'knowledge' ? 'knowledgePaper' : 'paper'}:${paper.id}';
+
   Map<String, ({String content, int time, String? parent})> _snapshot(AppState state) {
     String fingerprint(Map<String, dynamic> map) {
       map.remove('updatedAt');
@@ -240,23 +389,62 @@ class SyncChangeTracker {
     }
     return {
       for (final p in state.papers) ...{
-        'paper:${p.id}': (content: fingerprint(SyncJson.paperContent(p)), time: p.updatedAt, parent: null),
+        _paperKey(p): (content: fingerprint(SyncJson.paperContent(p)), time: p.updatedAt, parent: null),
         for (final i in p.items)
           'item:${i.id}': (content: fingerprint(SyncJson.item(i)), time: i.updatedAt, parent: p.id),
       },
     };
   }
-  void capture(AppState state) => _baseline = _snapshot(state);
+  void capture(AppState state) {
+    _baseline = _snapshot(state);
+    _knowledge = _knowledgeState(state);
+  }
   void update(AppState state) {
     final snapshot = _snapshot(state);
     final now = DateTime.now().millisecondsSinceEpoch;
+    final currentNodes = _knowledgeState(state);
+    for (final paper in state.papers.where((p) => p.type == 'knowledge')) {
+      for (final node in paper.knowledgeNodes) {
+        final current = currentNodes[(paper.id, node.id)]!;
+        final old = _knowledge[(paper.id, node.id)];
+        if (old == null || current.text != old.text || current.textConflicts != old.textConflicts) {
+          if (old == null ? node.textVersion.isEmpty : !KnowledgeSync.dominates(node.textVersion, old.textVersion)) {
+            node.textVersion = KnowledgeSync.advance(state.knowledgeActorId, [node.textVersion, old?.textVersion ?? {}]);
+          }
+          paper.knowledgeConflicts.removeWhere((c) => c.nodeId == node.id && c.kind == 'text');
+        }
+        if (old == null || current.move != old.move || current.moveConflicts != old.moveConflicts) {
+          if (old == null ? node.moveVersion.isEmpty : !KnowledgeSync.dominates(node.moveVersion, old.moveVersion)) {
+            node.moveVersion = KnowledgeSync.advance(state.knowledgeActorId, [node.moveVersion, old?.moveVersion ?? {}]);
+          }
+          paper.knowledgeConflicts.removeWhere((c) => c.nodeId == node.id && c.kind == 'move');
+        }
+      }
+    }
+    final knownDeletions = {
+      for (final t in state.syncTombstones.where((t) => t.type == 'knowledgeNode')) (t.parentPaperId, t.id): t,
+    };
+    for (final entry in _knowledge.entries.where((e) => !currentNodes.containsKey(e.key))) {
+      final (paper, node) = entry.key;
+      final previous = knownDeletions[entry.key];
+      final lastSeen = KnowledgeSync.join([entry.value.textVersion, entry.value.moveVersion]);
+      if (previous == null) {
+        state.syncTombstones.add(SyncTombstone(
+          type: 'knowledgeNode', id: node, parentPaperId: paper, deletedAt: now,
+          deleteVersion: KnowledgeSync.advance(state.knowledgeActorId, [lastSeen]),
+        ));
+      } else if (!KnowledgeSync.dominates(previous.deleteVersion, lastSeen)) {
+        previous.deleteVersion = KnowledgeSync.advance(state.knowledgeActorId, [lastSeen, previous.deleteVersion]);
+      }
+    }
     int next(int previous, int current) {
       final floor = (previous > current ? previous : current) + 1;
       return now > floor ? now : floor;
     }
     for (final p in state.papers) {
-      final old = _baseline['paper:${p.id}'];
-      if (old != null && old.content != snapshot['paper:${p.id}']!.content) p.updatedAt = next(old.time, p.updatedAt);
+      final key = _paperKey(p);
+      final old = _baseline[key];
+      if (old != null && old.content != snapshot[key]!.content) p.updatedAt = next(old.time, p.updatedAt);
       for (final i in p.items) {
         final old = _baseline['item:${i.id}'];
         if (old != null && old.content != snapshot['item:${i.id}']!.content) i.updatedAt = next(old.time, i.updatedAt);

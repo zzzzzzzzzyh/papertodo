@@ -36,6 +36,12 @@ namespace PaperTodo;
 
 public sealed partial class PaperWindow : Window
 {
+    private KnowledgePaperView? _knowledgeView;
+    internal bool TryRaiseKnowledgeDialog() => _knowledgeView?.TryRaiseDialog() == true;
+    internal void RefreshKnowledgeContent(KnowledgePaperView? source)
+    {
+        if (!ReferenceEquals(_knowledgeView, source)) _knowledgeView?.RefreshData();
+    }
     [GeneratedRegex(@"^\s*[-*+]\s+\[(?: |x|X)\]\s*")]
     private static partial Regex TodoCheckboxCleanRegex();
 
@@ -959,10 +965,11 @@ public sealed partial class PaperWindow : Window
             RefreshNoteCanvasLayer();
             RefreshNoteStatusBar();
         }
-        else
+        else if (_paper.Type == PaperTypes.Todo)
         {
             RebuildTodoRows(CurrentFocusedTodoItemId());
         }
+        else _knowledgeView?.RefreshTheme();
     }
 
     public void UpdateTypography()
@@ -1190,7 +1197,7 @@ public sealed partial class PaperWindow : Window
         titleArea.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         titleArea.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        _paperIconButton = IconButton(_paper.Type == PaperTypes.Note ? "✎" : "☑", _paper.AlwaysOnTop ? Strings.Get("Unpin") : Strings.Get("Pin"));
+        _paperIconButton = IconButton(_paper.Type == PaperTypes.Todo ? "☑" : CapsuleIconText(), _paper.AlwaysOnTop ? Strings.Get("Unpin") : Strings.Get("Pin"));
         _paperIconButton.Width = 23;
         _paperIconButton.FontSize = _paper.Type == PaperTypes.Note ? 15 : 13;
         _paperIconButton.HorizontalAlignment = HorizontalAlignment.Left;
@@ -1328,12 +1335,12 @@ public sealed partial class PaperWindow : Window
             buttons.Children.Add(_openMarkdownButton);
         }
 
-        if (_paper.Type is PaperTypes.Todo or PaperTypes.Note)
+        if (_paper.Type is PaperTypes.Todo or PaperTypes.Note or PaperTypes.Knowledge)
         {
             _desktopPinButton = DesktopPinIconButton(
-                _paper.IsPinnedToDesktop ? "assets/icons/unpin.png" : "assets/icons/pin.png",
-                _paper.IsPinnedToDesktop ? Strings.Get("DesktopPinUnlockButton") : Strings.Get("MenuPinPaperToDesktop"));
-            _desktopPinButton.Click += (_, _) => _controller.SetPaperPinnedToDesktop(_paper, !_paper.IsPinnedToDesktop);
+                _paper.AlwaysOnTop ? "assets/icons/unpin.png" : "assets/icons/pin.png",
+                Strings.Get(_paper.AlwaysOnTop ? "Unpin" : "Pin"));
+            _desktopPinButton.Click += (_, _) => ToggleTopmost();
             buttons.Children.Add(_desktopPinButton);
         }
 
@@ -1578,7 +1585,12 @@ public sealed partial class PaperWindow : Window
 
     private void BuildBody()
     {
-        UIElement body = _paper.Type == PaperTypes.Note ? BuildNoteBody() : BuildTodoBody();
+        UIElement body = _paper.Type switch
+        {
+            PaperTypes.Knowledge => _knowledgeView = new KnowledgePaperView(_controller, _paper),
+            PaperTypes.Note => BuildNoteBody(),
+            _ => BuildTodoBody()
+        };
         _paperBodyElement = body;
         Grid.SetRow(body, 1);
         if (_paper.Type == PaperTypes.Note)
@@ -1648,6 +1660,7 @@ public sealed partial class PaperWindow : Window
         menu.Items.Add(MenuHeader(Strings.Get("MenuNew")));
         menu.Items.Add(MenuItem(Strings.Get("MenuNewTodoPaper"), (_, _) => _controller.CreatePaper(PaperTypes.Todo, show: true, _paper)));
         menu.Items.Add(MenuItem(Strings.Get("MenuNewNotePaper"), (_, _) => _controller.CreatePaper(PaperTypes.Note, show: true, _paper)));
+        menu.Items.Add(MenuItem(Strings.Get("KnowledgeNewPaper"), (_, _) => _controller.CreatePaper(PaperTypes.Knowledge, show: true, _paper)));
 
         if (_paper.Type == PaperTypes.Todo)
         {
@@ -1663,9 +1676,11 @@ public sealed partial class PaperWindow : Window
             menu.Items.Add(MenuItem("\u6dfb\u52a0\u4ee3\u7801\u5757", (_, _) => AddNoteCanvasElement(NoteCanvasElementTypes.Code)));
         }
 
-        if (_paper.Type is PaperTypes.Todo or PaperTypes.Note)
+        if (_paper.Type is PaperTypes.Todo or PaperTypes.Note or PaperTypes.Knowledge)
         {
             menu.Items.Add(MenuSeparator());
+            if (!_paper.IsCollapsed && !forDeepCapsuleSlot)
+                menu.Items.Add(MenuItem(Strings.Get(_paper.AlwaysOnTop ? "Unpin" : "Pin"), (_, _) => ToggleTopmost()));
             menu.Items.Add(MenuHeader(Strings.Get("MenuDesktopPin")));
             if (!_paper.IsCollapsed && !forDeepCapsuleSlot && !_paper.IsPinnedToDesktop)
             {
@@ -1708,9 +1723,12 @@ public sealed partial class PaperWindow : Window
 
     private void ToggleTopmost()
     {
+        if (_paper.IsPinnedToDesktop)
+            _controller.SetPaperPinnedToDesktop(_paper, false);
         _paper.AlwaysOnTop = !_paper.AlwaysOnTop;
         RefreshEffectiveTopmost();
         RefreshPaperIconButton();
+        RefreshDesktopPinButton();
         _controller.MarkDirty();
     }
 
@@ -1942,10 +1960,10 @@ public sealed partial class PaperWindow : Window
             return;
         }
 
-        var iconPath = _paper.IsPinnedToDesktop ? "assets/icons/unpin.png" : "assets/icons/pin.png";
-        var tooltip = _paper.IsPinnedToDesktop ? Strings.Get("DesktopPinUnlockButton") : Strings.Get("MenuPinPaperToDesktop");
+        var iconPath = _paper.AlwaysOnTop ? "assets/icons/unpin.png" : "assets/icons/pin.png";
+        var tooltip = Strings.Get(_paper.AlwaysOnTop ? "Unpin" : "Pin");
         SetDesktopPinIcon(_desktopPinButton, iconPath, tooltip);
-        _desktopPinButton.Opacity = _paper.IsPinnedToDesktop ? 1.0 : 0.72;
+        _desktopPinButton.Opacity = _paper.AlwaysOnTop ? 1.0 : 0.72;
     }
 
     public void RefreshPaperTitle()
@@ -2042,6 +2060,7 @@ public sealed partial class PaperWindow : Window
             }
             finally { _applyingSyncVisuals = false; }
         }
+        else _knowledgeView?.RefreshData();
     }
 
     private void RefreshSyncVisualsAfterEditing(object sender, KeyboardFocusChangedEventArgs e)

@@ -3084,7 +3084,7 @@ public sealed partial class PaperWindow
 
     private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (_paper.Type == PaperTypes.Note)
+        if (_paper.Type != PaperTypes.Todo)
         {
             return;
         }

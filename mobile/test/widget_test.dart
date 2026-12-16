@@ -55,13 +55,30 @@ void main() {
     await tester.enterText(find.byType(TextField), '会议');
     await tester.pumpAndSettle();
     expect(find.text('购物计划'), findsNothing);
+    final origin = tester.getRect(find.byKey(const ValueKey('compact-note')));
     await tester.tap(find.text('项目记录'));
+    await tester.pump();
+    final surface = find.byKey(const ValueKey('paper-expansion'));
+    expect(tester.getRect(surface), origin);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 110));
+    final expanding = tester.getRect(surface);
+    expect(expanding.height, greaterThan(origin.height));
+    expect(expanding.height, lessThan(720));
+    expect(find.byType(BackButton), findsOneWidget);
+    expect(find.widgetWithText(Tab, '便签'), findsOneWidget);
     await tester.pumpAndSettle();
     final editor = find.byType(TextField);
     expect(tester.widget<TextField>(editor).controller?.text, '验收会议摘录');
     expect(find.byType(BottomSheet), findsNothing);
     await tester.enterText(editor, '验收会议纪要\n第二行');
     await tester.tap(find.byType(BackButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(tester.getRect(surface).height, lessThan(720));
+    expect(tester.getRect(surface).height, greaterThan(origin.height));
+    expect(find.byType(BackButton), findsOneWidget);
+    expect(find.widgetWithText(Tab, '便签'), findsOneWidget);
     await tester.pumpAndSettle();
     AppState? saved;
     for (var i = 0; i < 80; i++) {
@@ -88,6 +105,139 @@ void main() {
     await tester.tap(find.text('购买牛奶'));
     await tester.pumpAndSettle();
     expect(find.text('编辑待办内容'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Small map ignores tree collapse and keeps zoom on selection', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final file = File('${directory.path}/data.json');
+    const long = '知识说明。\n在小屏幕上需要完整显示多个段落，并保留每一个知识点的适用条件和例外。';
+    await tester.runAsync(() => file.writeAsString(jsonEncode(AppState(
+      mobileViewMode: 'compact',
+      papers: [PaperData(id: 'map', type: 'knowledge', title: '架构笔记', knowledgeNodes: [
+        KnowledgeNode(id: 'a', title: '架构', placement: 'manual'),
+        KnowledgeNode(id: 'b', parentId: 'a', title: '知识说明', content: long, placement: 'manual'),
+      ])],
+    ).toJson())));
+    await tester.pumpWidget(const PaperTodoApp());
+    await finishLoading(tester);
+    await tester.tap(find.widgetWithText(Tab, '知识'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('架构笔记'));
+    await finishLoading(tester);
+    await tester.pumpAndSettle();
+    expect(find.text(long), findsNothing);
+    await tester.tap(find.text('全部展开'));
+    await tester.pumpAndSettle();
+    expect(find.text(long), findsOneWidget);
+    await tester.tap(find.text('全部收起'));
+    await tester.pumpAndSettle();
+    expect(find.text(long), findsNothing);
+    await tester.tap(find.byTooltip('导图'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('展开分支'), findsNothing);
+    await tester.tap(find.byTooltip('适应窗口'));
+    await tester.pumpAndSettle();
+    final transform = tester.widget<InteractiveViewer>(find.byType(InteractiveViewer)).transformationController!;
+    final scale = transform.value.entry(0, 0);
+    final branch = find.byTooltip('折叠分支').last;
+    final at = tester.getCenter(branch);
+    await tester.tap(branch);
+    await tester.pumpAndSettle();
+    expect(find.text(long), findsNothing);
+    expect(transform.value.entry(0, 0), scale);
+    expect((tester.getCenter(find.byTooltip('展开分支')) - at).distance, lessThan(1));
+    await tester.tap(find.byTooltip('展开分支'));
+    await tester.pumpAndSettle();
+    expect(transform.value.entry(0, 0), scale);
+    final previous = transform.value.clone();
+    expect(tester.widget<Text>(find.text(long)).maxLines, isNull);
+    await tester.tap(find.text(long));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('编辑知识点'), findsOneWidget);
+    expect(transform.value, previous);
+    await tester.tap(find.byTooltip('定位节点'));
+    await tester.pumpAndSettle();
+    expect(transform.value.entry(0, 0), greaterThanOrEqualTo(0.85));
+    await tester.drag(find.byType(InteractiveViewer), const Offset(-2500, -1800));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.byType(InteractiveViewer)).overlaps(tester.getRect(find.text(long))), isTrue);
+    await tester.tap(find.byTooltip('树形'));
+    await tester.pumpAndSettle();
+    expect(find.text(long), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Create a knowledge paper, record, locate, and switch to its map', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final file = File('${directory.path}/data.json');
+    await tester.runAsync(() => file.writeAsString(jsonEncode(AppState(
+      mobileViewMode: 'compact',
+      papers: [PaperData(id: 'todo', title: '已有待办')],
+    ).toJson())));
+    await tester.pumpWidget(const PaperTodoApp());
+    await finishLoading(tester);
+    expect(find.widgetWithText(Tab, '知识'), findsOneWidget);
+    await tester.tap(find.widgetWithText(Tab, '知识'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '并发笔记');
+    await tester.tap(find.text('创建'));
+    for (var i = 0; i < 100 && find.byTooltip('搜索纸片').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(find.byTooltip('搜索纸片'), findsOneWidget);
+    await finishLoading(tester);
+    await tester.pumpAndSettle();
+    const original = 'volatile 保证可见性\ncount++ 仍可能丢失更新';
+    await tester.enterText(find.byType(TextField), original);
+    await tester.tap(find.byTooltip('发送'));
+    await finishLoading(tester);
+    expect(find.text('volatile 保证可见性'), findsNothing);
+    expect(find.text(original), findsOneWidget);
+    await tester.tap(find.byTooltip('搜索纸片'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'count++');
+    await tester.pumpAndSettle(const Duration(milliseconds: 220));
+    expect(find.text('volatile 保证可见性'), findsOneWidget);
+    await tester.tap(find.text('volatile 保证可见性'));
+    await tester.pumpAndSettle();
+    expect(find.text(original), findsOneWidget);
+    await tester.tap(find.byTooltip('导图'));
+    await tester.pumpAndSettle();
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    expect(find.byTooltip('适应窗口'), findsOneWidget);
+    await tester.tap(find.byTooltip('返回搜索结果'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller?.text, 'count++');
+
+    final saved = await tester.runAsync(() async =>
+      AppState.fromJson(jsonDecode(await file.readAsString())));
+    final knowledge = saved!.papers.singleWhere((paper) => paper.type == 'knowledge');
+    expect(knowledge.knowledgeNodes.single.content, original);
+    final oldCopy = File('${file.path}.before-knowledge.json');
+    final backup = await tester.runAsync(() async => SyncJson.parse(await oldCopy.readAsString()));
+    expect(backup?.papers.single.title, '已有待办');
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('纸片操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('撤销'));
+    for (var i = 0; i < 100 && find.text('已撤销').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(find.text('已撤销'), findsOneWidget);
+    final undone = await tester.runAsync(() async =>
+      AppState.fromJson(jsonDecode(await file.readAsString())));
+    expect(undone!.papers.singleWhere((paper) => paper.type == 'knowledge').knowledgeNodes, isEmpty);
+    expect(undone.syncTombstones.singleWhere((entry) => entry.type == 'knowledgeNode').id,
+      knowledge.knowledgeNodes.single.id);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

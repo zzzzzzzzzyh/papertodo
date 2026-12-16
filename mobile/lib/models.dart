@@ -85,6 +85,96 @@ class PaperItem {
   }
 }
 
+Map<String, int> knowledgeVersion(dynamic value) =>
+    value is Map ? Map<String, int>.from(value) : {};
+
+Map<String, int> joinKnowledgeVersions(Map<String, int> left, Map<String, int> right) => {
+  ...left,
+  for (final entry in right.entries)
+    if (entry.value > (left[entry.key] ?? 0)) entry.key: entry.value,
+};
+
+class KnowledgeNode {
+  final String id;
+  String? parentId;
+  int order;
+  String placement;
+  String title;
+  String content;
+  String summary;
+  Map<String, int> textVersion;
+  Map<String, int> moveVersion;
+  Map<String, dynamic> extraFields = {};
+  Set<String>? presentSyncFields;
+
+  KnowledgeNode({
+    String? id,
+    this.parentId,
+    this.order = 1024,
+    this.placement = 'pending',
+    this.title = '',
+    this.content = '',
+    this.summary = '',
+    Map<String, int>? textVersion,
+    Map<String, int>? moveVersion,
+  }) : id = id ?? const Uuid().v4(),
+       textVersion = textVersion ?? {},
+       moveVersion = moveVersion ?? {};
+
+  factory KnowledgeNode.fromJson(Map<String, dynamic> json) => KnowledgeNode(
+    id: json['id'] as String,
+    parentId: json['parentId'] as String?,
+    order: json['order'] as int? ?? 1024,
+    placement: json['placement'] as String? ?? 'pending',
+    title: json['title'] as String? ?? '',
+    content: json['content'] as String? ?? '',
+    summary: json['summary'] as String? ?? '',
+    textVersion: knowledgeVersion(json['textVersion']),
+    moveVersion: knowledgeVersion(json['moveVersion']),
+  )..extraFields = Map<String, dynamic>.of(json);
+
+  Map<String, dynamic> toJson() => {
+    ...extraFields,
+    'id': id,
+    'parentId': parentId,
+    'order': order,
+    'placement': placement,
+    'title': title,
+    'content': content,
+    'summary': summary,
+    'textVersion': textVersion,
+    'moveVersion': moveVersion,
+  };
+}
+
+class KnowledgeConflict {
+  final String nodeId;
+  final String kind;
+  final KnowledgeNode candidate;
+  final Map<String, dynamic> extraFields;
+
+  KnowledgeConflict({
+    required this.nodeId,
+    required this.kind,
+    required this.candidate,
+    this.extraFields = const {},
+  });
+
+  factory KnowledgeConflict.fromJson(Map<String, dynamic> json) => KnowledgeConflict(
+    nodeId: json['nodeId'] as String,
+    kind: json['kind'] as String,
+    candidate: KnowledgeNode.fromJson((json['candidate'] as Map).cast<String, dynamic>()),
+    extraFields: json,
+  );
+
+  Map<String, dynamic> toJson() => {
+    ...extraFields,
+    'nodeId': nodeId,
+    'kind': kind,
+    'candidate': candidate.toJson(),
+  };
+}
+
 class PaperData {
   Map<String, dynamic> extraFields = {};
   Set<String>? presentSyncFields;
@@ -96,6 +186,8 @@ class PaperData {
   String title;
   String content;
   List<PaperItem> items;
+  List<KnowledgeNode> knowledgeNodes;
+  List<KnowledgeConflict> knowledgeConflicts;
   int updatedAt;
   bool isDeleted;
   bool isVisible;
@@ -109,6 +201,8 @@ class PaperData {
     this.title = '',
     this.content = '',
     List<PaperItem>? items,
+    List<KnowledgeNode>? knowledgeNodes,
+    List<KnowledgeConflict>? knowledgeConflicts,
     List<dynamic>? noteCanvasElements,
     int? updatedAt,
     this.isDeleted = false,
@@ -116,6 +210,8 @@ class PaperData {
     this.isCollapsed = false,
   })  : id = id ?? const Uuid().v4().replaceAll('-', ''),
         items = items ?? [],
+        knowledgeNodes = knowledgeNodes ?? [],
+        knowledgeConflicts = knowledgeConflicts ?? [],
         noteCanvasElements = noteCanvasElements ?? [],
         updatedAt = updatedAt ?? DateTime.now().millisecondsSinceEpoch;
 
@@ -132,6 +228,10 @@ class PaperData {
       title: json['title'] as String? ?? '',
       content: json['content'] as String? ?? '',
       items: itemsList,
+      knowledgeNodes: (json['knowledgeNodes'] as List?)
+          ?.map((value) => KnowledgeNode.fromJson((value as Map).cast<String, dynamic>())).toList(),
+      knowledgeConflicts: (json['knowledgeConflicts'] as List?)
+          ?.map((value) => KnowledgeConflict.fromJson((value as Map).cast<String, dynamic>())).toList(),
       noteCanvasElements: json['noteCanvasElements'] as List<dynamic>?,
       updatedAt: json['updatedAt'] as int? ?? DateTime.now().millisecondsSinceEpoch,
       isDeleted: json['isDeleted'] as bool? ?? false,
@@ -152,6 +252,10 @@ class PaperData {
       'title': title,
       'content': content,
       'items': items.map((i) => i.toJson()).toList(),
+      if (type == 'knowledge' || knowledgeNodes.isNotEmpty)
+        'knowledgeNodes': knowledgeNodes.map((node) => node.toJson()).toList(),
+      if (type == 'knowledge' || knowledgeConflicts.isNotEmpty)
+        'knowledgeConflicts': knowledgeConflicts.map((conflict) => conflict.toJson()).toList(),
       'updatedAt': updatedAt,
       'isVisible': isVisible,
       'isCollapsed': isCollapsed,
@@ -162,6 +266,9 @@ class PaperData {
 }
 
 class SyncTombstone {
+  Map<String, dynamic> extraFields = {};
+  Map<String, int> deleteVersion;
+  List<KnowledgeNode> recoveryNodes;
   String id;
   String type; // "paper" or "item"
   String? parentPaperId;
@@ -171,8 +278,12 @@ class SyncTombstone {
     required this.id,
     this.type = 'item',
     this.parentPaperId,
+    Map<String, int>? deleteVersion,
+    List<KnowledgeNode>? recoveryNodes,
     int? deletedAt,
-  }) : deletedAt = deletedAt ?? DateTime.now().millisecondsSinceEpoch;
+  }) : deletedAt = deletedAt ?? DateTime.now().millisecondsSinceEpoch,
+       deleteVersion = deleteVersion ?? {},
+       recoveryNodes = recoveryNodes ?? [];
 
   factory SyncTombstone.fromJson(Map<String, dynamic> json) {
     return SyncTombstone(
@@ -180,14 +291,21 @@ class SyncTombstone {
       type: json['type'] as String? ?? 'item',
       parentPaperId: json['parentPaperId'] as String?,
       deletedAt: json['deletedAt'] as int? ?? DateTime.now().millisecondsSinceEpoch,
-    );
+      deleteVersion: knowledgeVersion(json['deleteVersion']),
+      recoveryNodes: (json['recoveryNodes'] as List?)
+          ?.map((value) => KnowledgeNode.fromJson((value as Map).cast<String, dynamic>())).toList(),
+    )..extraFields = Map<String, dynamic>.of(json);
   }
 
   Map<String, dynamic> toJson() {
     final map = <String, dynamic>{
+      ...extraFields,
       'id': id,
       'type': type,
       'deletedAt': deletedAt,
+      if (deleteVersion.isNotEmpty || type == 'knowledgeNode') 'deleteVersion': deleteVersion,
+      if (recoveryNodes.isNotEmpty || type == 'knowledgeNode')
+        'recoveryNodes': recoveryNodes.map((node) => node.toJson()).toList(),
     };
     if (parentPaperId != null) map['parentPaperId'] = parentPaperId;
     return map;
@@ -207,6 +325,7 @@ class AppState {
   String? recoveryMessage;
   List<PaperData> papers;
   List<SyncTombstone> syncTombstones;
+  String knowledgeActorId;
 
   // Sync settings
   bool syncEnabled;
@@ -236,6 +355,7 @@ class AppState {
   AppState({
     List<PaperData>? papers,
     List<SyncTombstone>? syncTombstones,
+    String? knowledgeActorId,
     this.syncEnabled = false,
     this.syncOnOpen = true,
     this.syncOnChange = true,
@@ -260,7 +380,8 @@ class AppState {
     this.notificationLeadMinutes = 15,
     this.notifyOverdue = true,
   })  : papers = papers ?? [],
-        syncTombstones = syncTombstones ?? [];
+        syncTombstones = syncTombstones ?? [],
+        knowledgeActorId = knowledgeActorId ?? const Uuid().v4();
 
   int get nextPaperOrder => papers.fold<int>(0, (next, paper) {
     final rank = paper.paperOrder ?? -1;
@@ -304,12 +425,13 @@ class AppState {
     ));
   }
 
-  void recordDeletedPaper(String paperId) {
+  void recordDeletedPaper(String paperId, {bool knowledge = false}) {
     if (paperId.isEmpty) return;
-    syncTombstones.removeWhere((t) => t.id == paperId);
+    final type = knowledge ? 'knowledgePaper' : 'paper';
+    syncTombstones.removeWhere((t) => t.id == paperId && t.type == type);
     syncTombstones.add(SyncTombstone(
       id: paperId,
-      type: 'paper',
+      type: type,
     ));
   }
 
@@ -326,6 +448,7 @@ class AppState {
     return AppState(
       papers: papersList,
       syncTombstones: tombstonesList,
+      knowledgeActorId: json['knowledgeActorId'] as String?,
       syncIntervalSeconds: switch (json['syncIntervalSeconds']) {
         int s when s >= 30 && s <= 3600 => s, _ => 300,
       },
@@ -361,6 +484,7 @@ class AppState {
       ...extraFields,
       'papers': papers.map((p) => p.toJson()).toList(),
       'syncTombstones': syncTombstones.map((t) => t.toJson()).toList(),
+      'knowledgeActorId': knowledgeActorId,
       'syncEnabled': syncEnabled,
       'syncOnOpen': syncOnOpen,
       'syncOnChange': syncOnChange,

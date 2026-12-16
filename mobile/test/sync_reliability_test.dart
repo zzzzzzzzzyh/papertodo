@@ -111,6 +111,11 @@ void main() {
     final methods = <String>[];
     final conditions = <String?>[];
     server.listen((request) async {
+      if (request.uri.path.endsWith('.knowledge.json')) {
+        request.response.statusCode = 404;
+        await request.response.close();
+        return;
+      }
       methods.add(request.method);
       conditions.add(request.headers.value('if-none-match') ?? request.headers.value('if-match'));
       await request.drain<void>();
@@ -160,7 +165,9 @@ void main() {
     final previous = PathProviderPlatform.instance;
     PathProviderPlatform.instance = TestPaths(dir.path);
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    var knowledgeRequests = 0;
     server.listen((request) async {
+      if (request.uri.path == '/api/v1/sync/knowledge') knowledgeRequests++;
       request.response.headers.contentType = ContentType.json;
       if (request.method == 'GET') {
         request.response.write(jsonEncode({'schemaVersion': 1, 'papers': [], 'syncTombstones': [
@@ -174,8 +181,87 @@ void main() {
           papers: [PaperData(id: 'local-paper')]);
       final result = await SyncManager.sync(state);
       expect(result.success, isTrue);
+      expect(result.message, '同步成功');
       expect(state.syncTombstones.single.id, 'removed-paper');
       expect(state.lastSyncTimeUtc, greaterThan(0));
+      state.papers.add(PaperData(id: 'knowledge', type: 'knowledge', knowledgeNodes: [
+        KnowledgeNode(id: 'kept-here', content: '只保留本机'),
+      ]));
+      final partial = await SyncManager.sync(state);
+      expect(partial.success, isFalse);
+      expect(partial.message, contains('此服务器不支持知识同步'));
+      expect(knowledgeRequests, 0);
+      final persisted = await SyncManager.loadLocalState();
+      expect(persisted.papers.singleWhere((p) => p.id == 'knowledge').knowledgeNodes.single.content, '只保留本机');
+    } finally {
+      await server.close(force: true);
+      PathProviderPlatform.instance = previous;
+      await dir.delete(recursive: true);
+    }
+  });
+
+  test('Knowledge and standard sync retry and fail independently', () async {
+    final dir = await Directory.systemTemp.createTemp('papertodo-channel-test-');
+    final previous = PathProviderPlatform.instance;
+    PathProviderPlatform.instance = TestPaths(dir.path);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    var knowledgeUp = false;
+    var standardUp = true;
+    var knowledgeGets = 0;
+    final knowledgeConditions = <String?>[];
+    final received = <String, List<Map<String, dynamic>>>{};
+    const knowledgePath = '/api/v1/sync/knowledge';
+    const standardPath = '/api/v1/sync';
+    server.listen((request) async {
+      final path = request.uri.path;
+      final response = request.response;
+      response.headers.contentType = ContentType.json;
+      if (path == '/api/v1/ping') {
+        response.write('{"app":"PaperTodo.SyncServer","capabilities":["knowledge"]}');
+      } else if (path == knowledgePath && !knowledgeUp || path == standardPath && !standardUp) {
+        response.statusCode = 503;
+      } else if (request.method == 'GET') {
+        if (path == knowledgePath && ++knowledgeGets > 1) {
+          response.headers.set('etag', '"competing"');
+          response.write('{"schemaVersion":2,"papers":[{"id":"from-other","type":"knowledge"}],"syncTombstones":[]}');
+        } else {
+          response.statusCode = 404;
+        }
+      } else {
+        final raw = await utf8.decoder.bind(request).join();
+        (received[path] ??= []).add(jsonDecode(raw) as Map<String, dynamic>);
+        if (path == knowledgePath) {
+          knowledgeConditions.add(request.headers.value('if-match') ?? request.headers.value('if-none-match'));
+          if (knowledgeConditions.length == 1) response.statusCode = 412;
+        }
+      }
+      await response.close();
+    });
+    try {
+      final state = AppState(syncEnabled: true, syncProvider: 'custom',
+        syncCustomServerUrl: 'http://127.0.0.1:${server.port}', syncCustomToken: 'private',
+        papers: [
+          PaperData(id: 'todo'),
+          PaperData(id: 'knowledge', type: 'knowledge', knowledgeNodes: [
+            KnowledgeNode(id: 'node', content: '原文', textVersion: {'installation': 1}),
+          ]),
+        ],
+      );
+      final first = await SyncManager.sync(state);
+      expect(first.success, isFalse);
+      expect(first.message, contains('常规内容已同步'));
+      expect(received[standardPath]!.single['papers'].map((p) => p['id']), ['todo']);
+      expect(received[standardPath]!.single.keys, unorderedEquals(['schemaVersion', 'papers', 'syncTombstones']));
+      expect(state.papers.singleWhere((p) => p.id == 'knowledge').knowledgeNodes.single.content, '原文');
+      knowledgeUp = true;
+      standardUp = false;
+      final second = await SyncManager.sync(state);
+      expect(second.success, isFalse);
+      expect(second.message, contains('知识纸片已同步'));
+      expect(knowledgeConditions, ['*', '"competing"']);
+      expect(received[knowledgePath]!.last['papers'].map((p) => p['id']), ['from-other', 'knowledge']);
+      expect((await SyncManager.loadLocalState()).papers.map((p) => p.id),
+          unorderedEquals(['todo', 'from-other', 'knowledge']));
     } finally {
       await server.close(force: true);
       PathProviderPlatform.instance = previous;

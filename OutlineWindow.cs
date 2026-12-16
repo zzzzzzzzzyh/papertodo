@@ -32,6 +32,7 @@ public sealed partial class OutlineWindow : Window
     private bool _allExpanded = true;
     private bool _notePreviewMode;
     private readonly Dictionary<string, Grid> _noteHosts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, KnowledgePaperView> _knowledgeHosts = new(StringComparer.Ordinal);
     private bool _updatingNoteEditor;
     private string _activeActivityTab = "outline"; // "outline" | "papers"
 
@@ -678,6 +679,14 @@ public sealed partial class OutlineWindow : Window
             });
         actions.Children.Add(addNoteBtn);
 
+        actions.Children.Add(SidebarSmallIconButton(
+            Geometry.Parse("M 3,2 L 3,12 L 8,12 M 3,7 L 8,7 M 8,5 L 13,5 L 13,9 L 8,9 Z M 8,10 L 13,10 L 13,14 L 8,14 Z"),
+            Strings.Get("KnowledgeNewPaper"), () =>
+            {
+                var paper = _controller.CreatePaper(PaperTypes.Knowledge, show: false);
+                if (paper != null) { _selectedPaperId = paper.Id; RefreshContent(); }
+            }));
+
         var foldBtn = SidebarSmallIconButton(
             Geometry.Parse("M 4,6 L 8,2 L 12,6 M 4,10 L 8,14 L 12,10"),
             Strings.Get("OutlineToggleAll"),
@@ -807,6 +816,8 @@ public sealed partial class OutlineWindow : Window
     {
         var noteIds = _controller.State.Papers.Where(p => p.Type == PaperTypes.Note).Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var id in _noteHosts.Keys.Where(id => !noteIds.Contains(id)).ToList()) _noteHosts.Remove(id);
+        var knowledgeIds = _controller.State.Papers.Where(p => p.Type == PaperTypes.Knowledge).Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var id in _knowledgeHosts.Keys.Where(id => !knowledgeIds.Contains(id)).ToList()) _knowledgeHosts.Remove(id);
         RefreshTree();
         RefreshDetail();
     }
@@ -814,6 +825,11 @@ public sealed partial class OutlineWindow : Window
     public void RefreshAfterSync()
     {
         RefreshTree();
+        if (_selectedPaperId != null && _knowledgeHosts.TryGetValue(_selectedPaperId, out var knowledge) && knowledge.IsLoaded)
+        {
+            knowledge.RefreshData();
+            return;
+        }
         if (!_mainEditorContainer.IsKeyboardFocusWithin)
         {
             RefreshDetail();
@@ -822,6 +838,12 @@ public sealed partial class OutlineWindow : Window
         // Live paper/item identities stay valid while a user is editing.
         _mainEditorContainer.LostKeyboardFocus -= RefreshDetailAfterEditing;
         _mainEditorContainer.LostKeyboardFocus += RefreshDetailAfterEditing;
+    }
+
+    internal void RefreshKnowledgeContent(PaperData paper, KnowledgePaperView? source)
+    {
+        RefreshTree();
+        if (_knowledgeHosts.TryGetValue(paper.Id, out var view) && view.IsLoaded && !ReferenceEquals(view, source)) view.RefreshData();
     }
 
     private void RefreshDetailAfterEditing(object sender, KeyboardFocusChangedEventArgs e)
@@ -845,6 +867,7 @@ public sealed partial class OutlineWindow : Window
             papers = papers.Where(p =>
                 (_controller.PaperTitleText(p)).Contains(_searchFilter, StringComparison.OrdinalIgnoreCase) ||
                 (p.Content ?? "").Contains(_searchFilter, StringComparison.OrdinalIgnoreCase) ||
+                p.KnowledgeNodes.Any(n => n.Text.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase)) ||
                 p.Items.Any(i => i.Text.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase) ||
                                 (i.TodoExtraColumns != null && i.TodoExtraColumns.Any(c => c.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase))))
             ).ToList();
@@ -865,6 +888,7 @@ public sealed partial class OutlineWindow : Window
 
         var todoPapers = papers.Where(p => p.Type == PaperTypes.Todo).ToList();
         var notePapers = papers.Where(p => p.Type == PaperTypes.Note).ToList();
+        var knowledgePapers = papers.Where(p => p.Type == PaperTypes.Knowledge).ToList();
 
         // 1. Todo Lists Section
         if (todoPapers.Count > 0)
@@ -888,6 +912,12 @@ public sealed partial class OutlineWindow : Window
             {
                 _treePanel.Children.Add(BuildPaperNode(notePapers, i));
             }
+        }
+
+        if (knowledgePapers.Count > 0)
+        {
+            _treePanel.Children.Add(BuildSectionHeader(Strings.Get("KnowledgePapers"), knowledgePapers.Count.ToString()));
+            for (var i = 0; i < knowledgePapers.Count; i++) _treePanel.Children.Add(BuildPaperNode(knowledgePapers, i));
         }
 
         // Auto select first
@@ -1003,7 +1033,9 @@ public sealed partial class OutlineWindow : Window
 
         var icon = new System.Windows.Shapes.Path
         {
-            Data = paper.Type == PaperTypes.Todo
+            Data = paper.Type == PaperTypes.Knowledge
+                ? Geometry.Parse("M 3,2 L 3,12 L 8,12 M 3,7 L 8,7 M 8,5 L 13,5 L 13,9 L 8,9 Z M 8,10 L 13,10 L 13,14 L 8,14 Z")
+                : paper.Type == PaperTypes.Todo
                 ? Geometry.Parse("M 2,4.5 C 2,3.5 2.5,3 3.5,3 L 11.5,3 C 12.5,3 13,3.5 13,4.5 L 13,11.5 C 13,12.5 12.5,13 11.5,13 L 3.5,13 C 2.5,13 2,12.5 2,11.5 Z M 4.5,7.5 L 6.5,9.5 L 10.5,5.5")
                 : Geometry.Parse("M 3,2.5 L 9.5,2.5 L 13,6 L 13,13.5 C 13,14 12.5,14.5 12,14.5 L 3,14.5 C 2.5,14.5 2,14 2,13.5 L 2,3.5 C 2,3 2.5,2.5 3,2.5 Z M 9.5,2.5 L 9.5,6 L 13,6"),
             Stroke = isSelected ? SiYuanTheme.Accent : SiYuanTheme.TextMuted,
@@ -1031,9 +1063,12 @@ public sealed partial class OutlineWindow : Window
         Grid.SetColumn(title, 2);
         rowGrid.Children.Add(title);
 
-        var badgeText = paper.Type == PaperTypes.Todo
-            ? $"{paper.Items.Count(i => i.Done)}/{paper.Items.Count}"
-            : Strings.Format("OutlineCharCount", (paper.Content ?? "").Count(c => !char.IsWhiteSpace(c)));
+        var badgeText = paper.Type switch
+        {
+            PaperTypes.Todo => $"{paper.Items.Count(i => i.Done)}/{paper.Items.Count}",
+            PaperTypes.Knowledge => Strings.Format("KnowledgeSourceCount", paper.KnowledgeNodes.Count),
+            _ => Strings.Format("OutlineCharCount", (paper.Content ?? "").Count(c => !char.IsWhiteSpace(c)))
+        };
 
         var badge = new TextBlock
         {
@@ -1123,7 +1158,7 @@ public sealed partial class OutlineWindow : Window
                     childStack.Children.Add(BuildTodoTreeLeaf(paper, item));
                 }
             }
-            else
+            else if (paper.Type == PaperTypes.Note)
             {
                 var headings = ExtractHeadings(paper.Content ?? "");
                 if (headings.Count > 0)
@@ -1132,6 +1167,25 @@ public sealed partial class OutlineWindow : Window
                     {
                         childStack.Children.Add(BuildNoteHeadingTreeLeaf(paper, h));
                     }
+                }
+            }
+            else
+            {
+                var tree = new KnowledgeTree(paper);
+                var nodes = string.IsNullOrEmpty(_searchFilter)
+                    ? tree.Children(null).Concat(tree.PendingNodes)
+                    : tree.Nodes.Values.Where(node => node.Text.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase));
+                foreach (var node in nodes.Take(30))
+                {
+                    var leaf = new Button { Content = node.DisplayText, Foreground = SiYuanTheme.TextPrimary,
+                        Background = Brushes.Transparent, BorderThickness = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Left };
+                    leaf.Click += (_, _) =>
+                    {
+                        _selectedPaperId = paper.Id;
+                        RefreshDetail();
+                        _knowledgeHosts[paper.Id].Locate(node.Id);
+                    };
+                    childStack.Children.Add(leaf);
                 }
             }
 
@@ -1385,7 +1439,10 @@ public sealed partial class OutlineWindow : Window
             RefreshTree();
         }));
         breadcrumbs.Children.Add(CreateBreadcrumbSeparator());
-        breadcrumbs.Children.Add(CreateBreadcrumbNode(paper.Type == PaperTypes.Todo ? Strings.Get("OutlineTodoPaper") : Strings.Get("OutlineNotePaper")));
+        breadcrumbs.Children.Add(CreateBreadcrumbNode(Strings.Get(paper.Type switch
+        {
+            PaperTypes.Knowledge => "KnowledgeTitlePrefix", PaperTypes.Todo => "OutlineTodoPaper", _ => "OutlineNotePaper"
+        })));
         breadcrumbs.Children.Add(CreateBreadcrumbSeparator());
         breadcrumbs.Children.Add(CreateBreadcrumbNode(_controller.PaperTitleText(paper), isBold: true));
         Grid.SetColumn(breadcrumbs, 0);
@@ -1420,7 +1477,7 @@ public sealed partial class OutlineWindow : Window
                 });
             actions.Children.Add(clearBtn);
         }
-        else
+        else if (paper.Type == PaperTypes.Note)
         {
             var modeBtn = ActionPillButton(
                 _notePreviewMode
@@ -1518,7 +1575,7 @@ public sealed partial class OutlineWindow : Window
             Grid.SetRow(metaStack, 2);
             workspace.Children.Add(metaStack);
         }
-        else
+        else if (paper.Type == PaperTypes.Note)
         {
             var noteMetaLine = new TextBlock
             {
@@ -1532,11 +1589,26 @@ public sealed partial class OutlineWindow : Window
         }
 
         // Row 3: Content
-        var content = paper.Type == PaperTypes.Todo ? BuildDetailTodoContent(paper) : BuildDetailNoteContent(paper);
+        var content = paper.Type switch
+        {
+            PaperTypes.Knowledge => BuildDetailKnowledgeContent(paper),
+            PaperTypes.Todo => BuildDetailTodoContent(paper),
+            _ => BuildDetailNoteContent(paper)
+        };
         Grid.SetRow(content, 3);
         workspace.Children.Add(content);
 
         _mainEditorContainer.Child = workspace;
+    }
+
+    private KnowledgePaperView BuildDetailKnowledgeContent(PaperData paper)
+    {
+        if (!_knowledgeHosts.TryGetValue(paper.Id, out var host))
+            _knowledgeHosts[paper.Id] = host = new KnowledgePaperView(_controller, paper);
+        if (host.Parent is Panel parent) parent.Children.Remove(host);
+        host.RefreshTheme();
+        host.RefreshData();
+        return host;
     }
 
     private static Border ActionPillButton(Geometry iconGeometry, string text, bool isPrimary, Action onClick)

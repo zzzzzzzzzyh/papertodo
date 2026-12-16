@@ -1182,7 +1182,7 @@ public sealed partial class AppController
         // Re-clamp existing custom titles to the new limit and refresh everything that shows them.
         foreach (var paper in State.Papers)
         {
-            paper.Title = PaperTitles.CleanCustomTitle(paper.Title, normalized);
+            if (paper.Type != PaperTypes.Knowledge) paper.Title = PaperTitles.CleanCustomTitle(paper.Title, normalized);
         }
 
         foreach (var window in _windows.Values)

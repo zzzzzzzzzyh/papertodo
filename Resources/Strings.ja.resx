@@ -810,4 +810,144 @@ YaHei または DengXian を選ぶと、UI、トレイ、カプセル、ToDo、�
   <data name="ToolTipTodoDue" xml:space="preserve"><value>期限：{0}</value></data>
   <data name="TrayOutlineView" xml:space="preserve"><value>アウトライン表示</value></data>
   <data name="SyncInvalidEndpoint" xml:space="preserve"><value>有効な PaperTodo データが返されませんでした。サーバーの完全な URL とアプリのパスを確認してください。</value></data>
+  <data name="SyncKnowledgeUnavailable" xml:space="preserve"><value>通常の内容を同期しました。このサーバーは知識の同期に対応していないため、知識用紙はこの端末に保存されます。</value></data>
+  <data name="SyncOnlyStandardSucceeded" xml:space="preserve"><value>通常の内容を同期しました。知識の同期に失敗しました（{0}）。</value></data>
+  <data name="SyncOnlyKnowledgeSucceeded" xml:space="preserve"><value>知識用紙を同期しました。通常の内容の同期に失敗しました（{0}）。</value></data>
+  <data name="KnowledgeAccept" xml:space="preserve"><value>採用</value></data>
+  <data name="KnowledgeAddChild" xml:space="preserve"><value>子ノードを追加</value></data>
+  <data name="KnowledgeAddRoot" xml:space="preserve"><value>ルート直下に追加</value></data>
+  <data name="KnowledgeAddSibling" xml:space="preserve"><value>兄弟ノードを追加</value></data>
+  <data name="KnowledgeAiConnectionFailed" xml:space="preserve"><value>整理サービスに接続できませんでした。接続を確認して再試行してください。</value></data>
+  <data name="KnowledgeAiDisclosure" xml:space="preserve"><value>AI 整理を有効にすると、記録した本文と最大 8 件の候補パスおよび抜粋を設定済みのサービスに送信して、配置先を選びます。手動で配置先を指定した場合はそちらを優先します。同期した記録は自動送信されません。</value></data>
+  <data name="KnowledgeAiEnabled" xml:space="preserve"><value>AI整理を有効にする</value></data>
+  <data name="KnowledgeCorrecting" xml:space="preserve"><value>AI に整理案の修正を依頼しています…</value></data>
+  <data name="KnowledgeProposalCycle" xml:space="preserve"><value>修正後も循環参照があります。変更はありません。範囲を狭めて再試行してください。</value></data>
+  <data name="KnowledgeProposalReference" xml:space="preserve"><value>修正後もノード参照が重複または無効です。変更はありません。範囲を狭めて再試行してください。</value></data>
+  <data name="KnowledgeProposalFormat" xml:space="preserve"><value>修正後も形式が無効です。変更はありません。範囲を狭めて再試行してください。</value></data>
+  <data name="KnowledgeAiInvalid" xml:space="preserve"><value>整理結果が無効です。再試行してください。</value></data>
+  <data name="KnowledgeAiReady" xml:space="preserve"><value>整理案をプレビューできます。</value></data>
+  <data name="KnowledgeAnalyse" xml:space="preserve"><value>分析</value></data>
+  <data name="KnowledgeAnalysing" xml:space="preserve"><value>選択した記録を分析中…</value></data>
+  <data name="KnowledgeAnalysisMode" xml:space="preserve"><value>記録後の整理</value></data>
+  <data name="KnowledgeApply" xml:space="preserve"><value>適用</value></data>
+  <data name="KnowledgeArrangeBranch" xml:space="preserve"><value>分岐を整理</value></data>
+  <data name="KnowledgeAutoPlace" xml:space="preserve"><value>一意に一致する既存の分岐へ自動配置</value></data>
+  <data name="KnowledgeBackToResults" xml:space="preserve"><value>検索結果に戻る</value></data>
+  <data name="KnowledgeBackupFailed" xml:space="preserve"><value>アップグレード前のバックアップを作成または確認できませんでした。データフォルダーを確認して再試行してください。</value></data>
+  <data name="KnowledgeBatchCount" xml:space="preserve"><value>選択した記録を {0} 回に分けて整理します。</value></data>
+  <data name="KnowledgeBeforeAfter" xml:space="preserve"><value>元の場所 {0} → 提案先 {1}</value></data>
+  <data name="KnowledgeBranchTitle" xml:space="preserve"><value>分岐名</value></data>
+  <data name="KnowledgeCancel" xml:space="preserve"><value>キャンセル</value></data>
+  <data name="KnowledgeCanceled" xml:space="preserve"><value>キャンセルしました。</value></data>
+  <data name="KnowledgeChoosePlace" xml:space="preserve"><value>場所を選ぶ</value></data>
+  <data name="KnowledgeClearKey" xml:space="preserve"><value>保存済みキーを消去</value></data>
+  <data name="KnowledgeCollapse" xml:space="preserve"><value>折りたたむ</value></data>
+  <data name="KnowledgeConflicts" xml:space="preserve"><value>競合する版を確認</value></data>
+  <data name="KnowledgeDelete" xml:space="preserve"><value>ノードを削除</value></data>
+  <data name="KnowledgeDeleteCount" xml:space="preserve"><value>この分岐を削除すると {0} 件のノードに影響します。</value></data>
+  <data name="KnowledgeDestination" xml:space="preserve"><value>{0} に記録</value></data>
+  <data name="KnowledgeDownloadFailed" xml:space="preserve"><value>ダウンロードまたはモデルの検証に失敗しました。再試行してください。</value></data>
+  <data name="KnowledgeDownloadModel" xml:space="preserve"><value>モデルをダウンロード</value></data>
+  <data name="KnowledgeDownloadProgress" xml:space="preserve"><value>モデルをダウンロード中（{0}%）…</value></data>
+  <data name="KnowledgeDuplicate" xml:space="preserve"><value>原文が同じ記録があります。</value></data>
+  <data name="KnowledgeEdit" xml:space="preserve"><value>ノードを編集</value></data>
+  <data name="KnowledgeEmpty" xml:space="preserve"><value>下の欄に最初の知識を記録してください。</value></data>
+  <data name="KnowledgeEndpoint" xml:space="preserve"><value>サービスURL</value></data>
+  <data name="KnowledgeExpand" xml:space="preserve"><value>展開する</value></data>
+  <data name="KnowledgeFit" xml:space="preserve"><value>ウィンドウに合わせる</value></data>
+  <data name="KnowledgeFocus" xml:space="preserve"><value>この分岐にフォーカス</value></data>
+  <data name="KnowledgeIndexProgress" xml:space="preserve"><value>意味検索インデックス {0}/{1}</value></data>
+  <data name="KnowledgeInvalidMove" xml:space="preserve"><value>ノード自身やその子孫の下には移動できません。</value></data>
+  <data name="KnowledgeInvalidProposal" xml:space="preserve"><value>提案に無効な場所または重複する分岐があります。</value></data>
+  <data name="KnowledgeKey" xml:space="preserve"><value>APIキー</value></data>
+  <data name="KnowledgeLimited" xml:space="preserve"><value>サービスの利用上限に達しました。しばらくして再試行してください。</value></data>
+  <data name="KnowledgeLiteral" xml:space="preserve"><value>文字検索と重複の通知</value></data>
+  <data name="KnowledgeLocalOrganize" xml:space="preserve"><value>移動する記録を選び、新しい分岐に名前を付けてください。</value></data>
+  <data name="KnowledgeLocate" xml:space="preserve"><value>移動先を表示</value></data>
+  <data name="KnowledgeMakeBranch" xml:space="preserve"><value>分岐にまとめる</value></data>
+  <data name="KnowledgeMap" xml:space="preserve"><value>マップ</value></data>
+  <data name="KnowledgeMerge" xml:space="preserve"><value>記録をまとめる</value></data>
+  <data name="KnowledgeModeAutomatic" xml:space="preserve"><value>保存後にAIで自動整理</value></data>
+  <data name="KnowledgeModelFallback" xml:space="preserve"><value>意味検索モデルは現在利用できません。文字検索を引き続き利用できます。</value></data>
+  <data name="KnowledgeModelInstalled" xml:space="preserve"><value>ローカルの意味検索モデルをインストールしました。</value></data>
+  <data name="KnowledgeModelMissing" xml:space="preserve"><value>ローカルの意味検索モデルは未インストールです。</value></data>
+  <data name="KnowledgeModeLocal" xml:space="preserve"><value>ローカルで提案する</value></data>
+  <data name="KnowledgeModeManual" xml:space="preserve"><value>手動で整理する</value></data>
+  <data name="KnowledgeMore" xml:space="preserve"><value>その他の操作</value></data>
+  <data name="KnowledgeMove" xml:space="preserve"><value>ノードを移動</value></data>
+  <data name="KnowledgeMoveConflict" xml:space="preserve"><value>ノードに複数の配置があります。残す場所を選んでください。</value></data>
+  <data name="KnowledgeNewPaper" xml:space="preserve"><value>知識ペーパーを作成</value></data>
+  <data name="KnowledgeNodeMenu" xml:space="preserve"><value>ノードメニュー</value></data>
+  <data name="KnowledgeNodeTitle" xml:space="preserve"><value>ノードのタイトル</value></data>
+  <data name="KnowledgeNoResults" xml:space="preserve"><value>一致する記録がありません。</value></data>
+  <data name="KnowledgeOrganize" xml:space="preserve"><value>整理</value></data>
+  <data name="KnowledgeOriginal" xml:space="preserve"><value>原文</value></data>
+  <data name="KnowledgePapers" xml:space="preserve"><value>知識ペーパー</value></data>
+  <data name="KnowledgePending" xml:space="preserve"><value>未整理 {0} 件</value></data>
+  <data name="KnowledgePlaced" xml:space="preserve"><value>{0} に配置しました</value></data>
+  <data name="KnowledgeProposedDestination" xml:space="preserve"><value>移動先</value></data>
+  <data name="KnowledgeRequiresParent" xml:space="preserve"><value>先に必要な新しい分岐を選択してください</value></data>
+  <data name="KnowledgeApplySelected" xml:space="preserve"><value>選択した変更を適用</value></data>
+  <data name="KnowledgeSelectChange" xml:space="preserve"><value>変更を少なくとも 1 件選択してください。</value></data>
+  <data name="KnowledgePreview" xml:space="preserve"><value>整理案をプレビュー</value></data>
+  <data name="KnowledgePromote" xml:space="preserve"><value>このノードだけを削除し、直接の子を一段上に移動する</value></data>
+  <data name="KnowledgeProvider" xml:space="preserve"><value>サービスの種類</value></data>
+  <data name="KnowledgeProviderOllama" xml:space="preserve"><value>Ollama</value></data>
+  <data name="KnowledgeProviderOpenAi" xml:space="preserve"><value>OpenAI互換</value></data>
+  <data name="KnowledgeRangeDisclosure" xml:space="preserve"><value>整理サービスへ送る記録を選んでください。原文と関連候補のパスが送られます。</value></data>
+  <data name="KnowledgeRangeTooLarge" xml:space="preserve"><value>選択範囲が長すぎます。範囲を狭めて再試行してください。</value></data>
+  <data name="KnowledgeRecord" xml:space="preserve"><value>知識を記録する</value></data>
+  <data name="KnowledgeRecovery" xml:space="preserve"><value>復元できる記録</value></data>
+  <data name="KnowledgeRelated" xml:space="preserve"><value>関連する記録 {0}</value></data>
+  <data name="KnowledgeRepair" xml:space="preserve"><value>元の場所を利用できません。新しい場所を選んでください。</value></data>
+  <data name="KnowledgeRestore" xml:space="preserve"><value>コピーを復元</value></data>
+  <data name="KnowledgeRetry" xml:space="preserve"><value>再試行</value></data>
+  <data name="KnowledgeReturn" xml:space="preserve"><value>戻る</value></data>
+  <data name="KnowledgeSaveFailed" xml:space="preserve"><value>保存できませんでした。内容は保持されています。再試行してください。</value></data>
+  <data name="KnowledgeSearch" xml:space="preserve"><value>検索</value></data>
+  <data name="KnowledgeSelectRange" xml:space="preserve"><value>この操作の対象となる記録を選んでください。</value></data>
+  <data name="KnowledgeSemantic" xml:space="preserve"><value>ローカル意味検索</value></data>
+  <data name="KnowledgeSend" xml:space="preserve"><value>記録</value></data>
+  <data name="KnowledgeServiceModel" xml:space="preserve"><value>モデル名</value></data>
+  <data name="KnowledgeSettings" xml:space="preserve"><value>知識ペーパーの設定</value></data>
+  <data name="KnowledgeSourceBoth" xml:space="preserve"><value>文字と意味</value></data>
+  <data name="KnowledgeSourceCount" xml:space="preserve"><value>{0} 件の記録</value></data>
+  <data name="KnowledgeSourceSemantic" xml:space="preserve"><value>意味</value></data>
+  <data name="KnowledgeSourceText" xml:space="preserve"><value>文字</value></data>
+  <data name="KnowledgeSplit" xml:space="preserve"><value>記録を分割</value></data>
+  <data name="KnowledgeStale" xml:space="preserve"><value>関連する内容が変更されました。もう一度分析してください。</value></data>
+  <data name="KnowledgeSuggested" xml:space="preserve"><value>配置先の候補 {0}</value></data>
+  <data name="KnowledgeSummary" xml:space="preserve"><value>要約 {0}</value></data>
+  <data name="KnowledgeSummaryLabel" xml:space="preserve"><value>要約</value></data>
+  <data name="KnowledgeTestConnection" xml:space="preserve"><value>接続をテスト</value></data>
+  <data name="KnowledgeTesting" xml:space="preserve"><value>接続をテスト中…</value></data>
+  <data name="KnowledgeTestRequired" xml:space="preserve"><value>AI整理を有効にする前に接続をテストしてください。</value></data>
+  <data name="KnowledgeTestSucceeded" xml:space="preserve"><value>接続テストに成功しました。</value></data>
+  <data name="KnowledgeTextConflict" xml:space="preserve"><value>ノードに複数のテキスト版があります。残す版を選んでください。</value></data>
+  <data name="KnowledgeTextOnly" xml:space="preserve"><value>文字のみ</value></data>
+  <data name="KnowledgeTitlePrefix" xml:space="preserve"><value>知識</value></data>
+  <data name="KnowledgeTree" xml:space="preserve"><value>ツリー</value></data>
+  <data name="KnowledgeUndo" xml:space="preserve"><value>元に戻す</value></data>
+  <data name="KnowledgeUndoConflict" xml:space="preserve"><value>操作の対象となった記録が変更されているため、元に戻せません。</value></data>
+  <data name="KnowledgeUninstallModel" xml:space="preserve"><value>モデルを削除</value></data>
+  <data name="KnowledgeUseQuery" xml:space="preserve"><value>検索文を記録</value></data>
+  <data name="KnowledgeZoomIn" xml:space="preserve"><value>マップを拡大</value></data>
+  <data name="KnowledgeZoomOut" xml:space="preserve"><value>マップを縮小</value></data>
+  <data name="KnowledgeProviderDeepSeek" xml:space="preserve"><value>DeepSeek</value></data>
+  <data name="KnowledgeAiOrganize" xml:space="preserve"><value>AI で整理</value></data>
+  <data name="KnowledgeBranchDisclosure" xml:space="preserve"><value>分岐を選ぶとその配下を整理します。末端のノードはその項目だけを整理します。</value></data>
+  <data name="KnowledgeNoChanges" xml:space="preserve"><value>AI からの変更提案はありません。</value></data>
+  <data name="KnowledgeNodeText" xml:space="preserve"><value>テキスト</value></data>
+  <data name="KnowledgeOpAdd" xml:space="preserve"><value>追加</value></data>
+  <data name="KnowledgeOpModify" xml:space="preserve"><value>変更</value></data>
+  <data name="KnowledgeOpMerge" xml:space="preserve"><value>統合（元のノードを置換）</value></data>
+  <data name="KnowledgeOpSplit" xml:space="preserve"><value>分割（元のノードを置換）</value></data>
+  <data name="KnowledgePendingScope" xml:space="preserve"><value>整理待ち</value></data>
+  <data name="KnowledgeOpMove" xml:space="preserve"><value>移動</value></data>
+  <data name="KnowledgeServiceRejected" xml:space="preserve"><value>サービスがリクエストを拒否しました。モデルとサービス設定を確認してください。</value></data>
+  <data name="KnowledgeServiceAuth" xml:space="preserve"><value>アクセスが拒否されました。API キーと権限を確認してください。</value></data>
+  <data name="KnowledgeServiceBalance" xml:space="preserve"><value>サービスの残高または利用枠が不足しています。</value></data>
+  <data name="KnowledgeServiceEndpoint" xml:space="preserve"><value>エンドポイントまたはモデルが見つかりません。URL とモデル名を確認してください。</value></data>
+  <data name="KnowledgeServiceUnavailable" xml:space="preserve"><value>サービスは一時的に利用できません。後でもう一度お試しください。</value></data>
+  <data name="KnowledgeServiceTimeout" xml:space="preserve"><value>サービスの応答がタイムアウトしました。再試行してください。</value></data>
 </root>

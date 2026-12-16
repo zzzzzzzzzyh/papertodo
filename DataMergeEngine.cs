@@ -18,7 +18,7 @@ public sealed class DataMergeResult
 
 public static class DataMergeEngine
 {
-    public static DataMergeResult Merge(AppState localState, AppState remoteState)
+    public static DataMergeResult Merge(AppState localState, AppState remoteState, SyncChannel? channel = null)
     {
         ArgumentNullException.ThrowIfNull(localState);
         ArgumentNullException.ThrowIfNull(remoteState);
@@ -26,23 +26,34 @@ public static class DataMergeEngine
         var tombstones = new Dictionary<string, SyncTombstone>(StringComparer.Ordinal);
         void Add(SyncTombstone tombstone)
         {
-            if (string.IsNullOrWhiteSpace(tombstone.Id) || tombstone.Type is not ("paper" or "item")) return;
+            if (string.IsNullOrWhiteSpace(tombstone.Id)) return;
             var key = SyncProtocol.TombstoneKey(tombstone);
-            if (!tombstones.TryGetValue(key, out var previous) || tombstone.DeletedAt > previous.DeletedAt)
+            if (!tombstones.TryGetValue(key, out var previous))
+            {
                 tombstones[key] = SyncProtocol.Clone(tombstone);
+                return;
+            }
+            var a = JsonSerializer.SerializeToNode(previous, SyncProtocol.JsonOptions)!.AsObject();
+            var b = JsonSerializer.SerializeToNode(tombstone, SyncProtocol.JsonOptions)!.AsObject();
+            var joined = SyncProtocol.MergeFields(a, b, previous.DeletedAt, tombstone.DeletedAt)
+                .Deserialize<SyncTombstone>(SyncProtocol.JsonOptions)!;
+            joined.DeleteVersion = KnowledgeSync.Join(previous.DeleteVersion, tombstone.DeleteVersion);
+            joined.RecoveryNodes = KnowledgeSync.RecoveryUnion(previous.RecoveryNodes.Concat(tombstone.RecoveryNodes));
+            tombstones[key] = joined;
         }
         foreach (var state in new[] { localState, remoteState })
         {
             foreach (var t in state.SyncTombstones) Add(t);
             foreach (var p in state.Papers)
             {
-                if (p.IsDeleted) Add(new() { Id = p.Id, Type = "paper", DeletedAt = p.UpdatedAt });
+                var ownChannel = p.Type == PaperTypes.Knowledge ? SyncChannel.Knowledge : SyncChannel.Standard;
+                if (channel != null && ownChannel != channel) continue;
+                if (p.IsDeleted) Add(new() { Id = p.Id, Type = p.Type == PaperTypes.Knowledge ? "knowledgePaper" : "paper", DeletedAt = p.UpdatedAt });
                 foreach (var i in p.Items.Where(i => i.IsDeleted))
                     Add(new() { Id = i.Id, Type = "item", ParentPaperId = p.Id, DeletedAt = i.UpdatedAt });
             }
         }
         // Offline clients may return after more than 30 days. Do not expire deletions.
-        mergedState.SyncTombstones = tombstones.Values.OrderBy(SyncProtocol.TombstoneKey, StringComparer.Ordinal).ToList();
         bool Deleted(string type, string id, string? parent, long modified) =>
             tombstones.Values.Any(t => t.Type == type && t.Id == id &&
                 (type == "paper" || string.IsNullOrEmpty(t.ParentPaperId) || t.ParentPaperId == parent) && t.DeletedAt >= modified);
@@ -56,11 +67,21 @@ public static class DataMergeEngine
                          local[id].PaperOrder != remote[id].PaperOrder)
             .Select(id => remote[id].PaperOrder < local[id].PaperOrder).FirstOrDefault();
         var papers = new List<PaperData>();
+        var localCopies = mergedState.Papers.ToDictionary(p => p.Id, StringComparer.Ordinal);
         foreach (var id in local.Keys.Concat(remote.Keys).Distinct(StringComparer.Ordinal))
         {
             local.TryGetValue(id, out var lp);
             remote.TryGetValue(id, out var rp);
-            if (Deleted("paper", id, null, Math.Max(lp?.UpdatedAt ?? 0, rp?.UpdatedAt ?? 0))) continue;
+            var knowledge = (lp ?? rp)!.Type == PaperTypes.Knowledge;
+            if (lp != null && rp != null && (lp.Type == PaperTypes.Knowledge) != (rp.Type == PaperTypes.Knowledge))
+                throw new JsonException("Same paper ID appeared in both sync channels.");
+            var paperChannel = knowledge ? SyncChannel.Knowledge : SyncChannel.Standard;
+            if (channel != null && paperChannel != channel)
+            {
+                if (lp != null) papers.Add(localCopies[id]);
+                continue;
+            }
+            if (!knowledge && Deleted("paper", id, null, Math.Max(lp?.UpdatedAt ?? 0, rp?.UpdatedAt ?? 0))) continue;
             var paper = SyncProtocol.Clone(lp ?? rp!);
             if (lp != null && rp != null)
             {
@@ -77,6 +98,12 @@ public static class DataMergeEngine
             }
             paper.PresentSyncFields = null;
             paper.IsDeleted = false;
+            if (knowledge)
+            {
+                KnowledgeSync.Merge(paper, lp, rp, tombstones);
+                if (!tombstones.ContainsKey($"knowledgePaper::{id}")) papers.Add(paper);
+                continue;
+            }
             var li = (lp?.Items ?? new()).ToDictionary(i => i.Id, StringComparer.Ordinal);
             var ri = (rp?.Items ?? new()).ToDictionary(i => i.Id, StringComparer.Ordinal);
             var items = new List<PaperItem>();
@@ -96,12 +123,13 @@ public static class DataMergeEngine
             papers.Add(paper);
         }
         mergedState.Papers = papers;
-        var document = SyncProtocol.Document(mergedState);
+        mergedState.SyncTombstones = tombstones.Values.OrderBy(SyncProtocol.TombstoneKey, StringComparer.Ordinal).ToList();
+        var document = SyncProtocol.Document(mergedState, channel);
         return new DataMergeResult
         {
             MergedState = mergedState,
-            HasChangesToLocal = !JsonNode.DeepEquals(document, SyncProtocol.Document(localState)),
-            HasChangesToRemote = !JsonNode.DeepEquals(document, SyncProtocol.Document(remoteState)),
+            HasChangesToLocal = !JsonNode.DeepEquals(document, SyncProtocol.Document(localState, channel)),
+            HasChangesToRemote = !JsonNode.DeepEquals(document, SyncProtocol.Document(remoteState, channel)),
             PapersAdded = papers.Count(p => !local.ContainsKey(p.Id)),
             PapersDeleted = local.Count - papers.Count(p => local.ContainsKey(p.Id)),
             PapersUpdated = papers.Count(p => local.TryGetValue(p.Id, out var old) && !JsonNode.DeepEquals(SyncProtocol.Paper(old), SyncProtocol.Paper(p)))

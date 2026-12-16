@@ -10,6 +10,10 @@ import 'companion_service.dart';
 import 'background_sync.dart' as background;
 import 'backup_transfer.dart';
 import 'due_date_sheet.dart';
+import 'knowledge_paper.dart';
+import 'knowledge_services.dart';
+import 'knowledge_settings.dart';
+import 'knowledge_tree.dart';
 
 @pragma('vm:entry-point')
 Future<void> backgroundSync() => background.runBackgroundSync();
@@ -102,6 +106,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
   bool _isSyncing = false;
   String? _selectedPaperId;
   String? _compactPaperId;
+  Rect? _cardOrigin;
+  Widget? _cardPreview;
   Timer? _compactNoteSaveTimer;
   final _paperSearch = TextEditingController();
   Timer? _notificationTimer;
@@ -117,8 +123,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     CompanionService.listen(_consumeWidgetActions);
-    _tabController = TabController(length: 3, vsync: this);
-    _compactTabs = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
+    _compactTabs = TabController(length: 3, vsync: this);
     _widgetNavigation.setMethodCallHandler((call) async {
       if (call.method == 'openPaper') await _openWidgetPaper();
     });
@@ -162,6 +168,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
       await CompanionService.applyPendingActions(state);
       if (!mounted) return;
       setState(() { _state = state; _isLoading = false; _loadError = null; });
+      _sweepKnowledgeCache();
       _selectedPaperId = state.orderedPapers.firstOrNull?.id;
       await _openWidgetPaper();
       if (!mounted) return;
@@ -213,7 +220,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
   }
 
   void _openWidgetPaperDetail(PaperData paper) {
-    if (_state.mobileViewMode == 'compact') _compactTabs.index = paper.type == 'note' ? 1 : 0;
+    if (_state.mobileViewMode == 'compact') _compactTabs.index = _compactTypeIndex(paper.type);
     _openCompactPaper(paper);
   }
 
@@ -223,6 +230,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
       await CompanionService.applyPendingActions(_state);
       if (!mounted) return;
       setState(() {});
+      _sweepKnowledgeCache();
       NotificationService.checkDueReminders(_state);
       _doSync(SyncTrigger.open);
     } catch (error) {
@@ -308,6 +316,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     final res = await SyncManager.sync(_state);
     if (mounted) {
       setState(() => _isSyncing = false);
+      _sweepKnowledgeCache();
       NotificationService.checkDueReminders(_state);
       if (!silent) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -327,6 +336,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
         });
       }
     }
+  }
+
+  void _sweepKnowledgeCache() {
+    unawaited(KnowledgeDevice.sweep(_state.papers
+      .where((paper) => !paper.isDeleted && paper.type == 'knowledge').map((paper) => paper.id)));
   }
 
   @override
@@ -360,11 +374,90 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
 
     final isBookmarkMode = _state.mobileViewMode == 'bookmark';
     final isCompact = _state.mobileViewMode == 'compact';
-    if (_compactPaperId != null) {
-      final paper = _state.papers.where((p) => p.id == _compactPaperId && !p.isDeleted).firstOrNull;
-      if (paper != null) return _buildCompactDetail(paper);
-    }
+    final detail = _compactPaperId == null ? null :
+        _state.papers.where((p) => p.id == _compactPaperId && !p.isDeleted).firstOrNull;
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    return AnimatedSwitcher(
+      duration: reducedMotion ? Duration.zero : const Duration(milliseconds: 360),
+      reverseDuration: reducedMotion ? Duration.zero : const Duration(milliseconds: 290),
+      transitionBuilder: _paperTransition,
+      layoutBuilder: (current, previous) => Stack(
+        fit: StackFit.expand,
+        children: detail == null ? [?current, ...previous]
+            : [...previous, ?current],
+      ),
+      child: detail == null
+          ? _buildOverview(isBookmarkMode, isCompact)
+          : KeyedSubtree(key: ValueKey(detail.id), child: _buildCompactDetail(detail)),
+    );
+  }
 
+  Widget _paperTransition(Widget child, Animation<double> animation) {
+    if (child is! KeyedSubtree) return child;
+    final origin = _cardOrigin;
+    final preview = _cardPreview;
+    return LayoutBuilder(builder: (context, constraints) {
+      final screen = Offset.zero & constraints.biggest;
+      final start = origin ?? Rect.fromCenter(
+        center: screen.center, width: screen.width * .86, height: screen.height * .68,
+      );
+      return AnimatedBuilder(
+        animation: animation,
+        child: child,
+        builder: (_, page) {
+          final t = Curves.easeInOutCubicEmphasized.transform(animation.value);
+          final bounds = Rect.lerp(start, screen, t)!;
+          final reveal = const Interval(.12, .76, curve: Curves.easeOut).transform(t);
+          return IgnorePointer(
+            ignoring: animation.status == AnimationStatus.reverse,
+            child: Stack(children: [
+              Positioned.fill(child: ColoredBox(color: Colors.black.withValues(alpha: .13 * t))),
+              Positioned.fromRect(
+                rect: bounds,
+                child: Material(
+                  key: const ValueKey('paper-expansion'),
+                  color: MiuixColors.card,
+                  animationDuration: Duration.zero,
+                  elevation: 8 * (1 - t),
+                  borderRadius: BorderRadius.circular(16 * (1 - t)),
+                  clipBehavior: Clip.antiAlias,
+                  child: Stack(fit: StackFit.expand, children: [
+                    if (preview != null && reveal < 1)
+                      ExcludeSemantics(child: IgnorePointer(child: Opacity(
+                        opacity: 1 - reveal,
+                        child: OverflowBox(
+                          alignment: Alignment.topCenter,
+                          minHeight: start.height, maxHeight: start.height,
+                          minWidth: start.width, maxWidth: start.width,
+                          child: Transform.scale(
+                            scale: bounds.width / start.width,
+                            alignment: Alignment.topCenter,
+                            child: preview,
+                          ),
+                        ),
+                      ))),
+                    // Lay out the detail at full size throughout. Only the card mask and scale animate.
+                    OverflowBox(
+                      alignment: Alignment.topCenter,
+                      minWidth: screen.width, maxWidth: screen.width,
+                      minHeight: screen.height, maxHeight: screen.height,
+                      child: Transform.scale(
+                        alignment: Alignment.topCenter,
+                        scale: bounds.width / screen.width,
+                        child: Opacity(opacity: reveal, child: page),
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+            ]),
+          );
+        },
+      );
+    });
+  }
+
+  Widget _buildOverview(bool isBookmarkMode, bool isCompact) {
     return Scaffold(
       backgroundColor: MiuixColors.background,
       appBar: AppBar(
@@ -459,6 +552,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                 if (!isCompact) const Tab(height: 36, text: '全部'),
                 Tab(height: 36, text: isCompact ? '待办' : '待办纸片'),
                 Tab(height: 36, text: isCompact ? '便签' : '便签笔记'),
+                Tab(height: 36, text: isCompact ? '知识' : '知识纸片'),
               ],
             ),
           ),
@@ -474,6 +568,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                 if (!isCompact) _buildContent(null),
                 _buildContent('todo'),
                 _buildContent('note'),
+                _buildContent('knowledge'),
               ],
             ),
           ),
@@ -613,7 +708,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                                 borderRadius: BorderRadius.circular(10),
                               ),
                               child: Icon(
-                                isTodo ? Icons.check_box_outlined : Icons.edit_note_rounded,
+                                _paperIcon(p.type),
                                 color: isSelected ? Colors.white : MiuixColors.primary,
                                 size: 20,
                               ),
@@ -624,7 +719,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    p.title.isEmpty ? (isTodo ? '待办清单' : '便签') : p.title,
+                                    _paperTitle(p),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -635,7 +730,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    isTodo ? '完成 $doneCount / $totalCount 项' : (p.content.isEmpty ? '（空笔记）' : p.content),
+                                    isTodo ? '完成 $doneCount / $totalCount 项' : _paperSummary(p),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -693,7 +788,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
             Icon(Icons.bookmarks_outlined, size: 64, color: Colors.grey.shade400),
             const SizedBox(height: 12),
             Text(
-              filterType == 'note' ? '暂无便签笔记' : '暂无待办纸片',
+              filterType == null ? '暂无纸片' : '暂无${_paperTypeTitle(filterType)}',
               style: TextStyle(color: Colors.grey.shade600, fontSize: 16),
             ),
           ],
@@ -742,7 +837,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(
-                          activePaper.title.isEmpty ? (activePaper.type == 'todo' ? '待办清单' : '便签') : activePaper.title,
+                          _paperTitle(activePaper),
                           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5, color: MiuixColors.textPrimary),
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -799,7 +894,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
             Icon(Icons.note_alt_outlined, size: 64, color: Colors.grey.shade400),
             const SizedBox(height: 12),
             Text(
-              filterType == 'note' ? '暂无便签笔记' : '暂无待办纸片',
+              filterType == null ? '暂无纸片' : '暂无${_paperTypeTitle(filterType)}',
               style: TextStyle(color: Colors.grey.shade600, fontSize: 16),
             ),
           ],
@@ -817,11 +912,41 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     );
   }
 
-  String _paperTitle(PaperData paper) =>
-      paper.title.trim().isEmpty ? (paper.type == 'todo' ? '待办清单' : '便签') : paper.title;
+  String _paperTypeTitle(String type) => switch (type) {
+    'knowledge' => '知识纸片',
+    'note' => '便签',
+    _ => '待办清单',
+  };
 
-  void _openCompactPaper(PaperData paper) {
+  IconData _paperIcon(String type) => switch (type) {
+    'knowledge' => Icons.account_tree_outlined,
+    'note' => Icons.edit_note_rounded,
+    _ => Icons.check_box_outlined,
+  };
+
+  int _compactTypeIndex(String type) => switch (type) {
+    'knowledge' => 2, 'note' => 1, _ => 0,
+  };
+
+  String _paperTitle(PaperData paper) =>
+      paper.title.trim().isEmpty ? _paperTypeTitle(paper.type) : paper.title;
+
+  String _paperSummary(PaperData paper) {
+    if (paper.type == 'knowledge') {
+      if (paper.knowledgeNodes.isEmpty) return '（空知识纸片）';
+      return paper.knowledgeNodes.take(3).map((node) => node.title).join(' · ');
+    }
+    return paper.content.trim().isEmpty ? '（空笔记）' : paper.content.trim();
+  }
+
+  void _openCompactPaper(PaperData paper, [BuildContext? source, Widget? preview]) {
+    final box = source?.findRenderObject();
+    _cardOrigin = box is RenderBox && box.hasSize
+        ? box.localToGlobal(Offset.zero, ancestor: context.findRenderObject()) & box.size
+        : null;
+    _cardPreview = preview;
     FocusManager.instance.primaryFocus?.unfocus();
+    if (_state.mobileViewMode == 'compact') _compactTabs.index = _compactTypeIndex(paper.type);
     setState(() => _compactPaperId = paper.id);
   }
 
@@ -850,13 +975,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
   }
 
   Widget _buildCompactList(String? filterType) {
-    final query = _paperSearch.text.trim().toLowerCase();
-    bool matches(String value) => value.toLowerCase().contains(query);
+    final query = normalizeKnowledge(_paperSearch.text);
+    bool matches(String value) => normalizeKnowledge(value).contains(query);
     final papers = _state.orderedPapers.where((paper) {
       if (paper.isDeleted || (filterType != null && paper.type != filterType)) return false;
-      return query.isEmpty || matches(paper.title) ||
-          (paper.type == 'note' ? matches(paper.content) : paper.items.any((item) =>
-              !item.isDeleted && (matches(item.text) || item.todoExtraColumns.any(matches))));
+      return query.isEmpty || matches(paper.title) || switch (paper.type) {
+        'knowledge' => paper.knowledgeNodes.any((node) =>
+          matches(node.title) || matches(node.content) || matches(node.summary)),
+        'note' => matches(paper.content),
+        _ => paper.items.any((item) =>
+          !item.isDeleted && (matches(item.text) || item.todoExtraColumns.any(matches))),
+      };
     }).toList();
 
     if (papers.isEmpty) {
@@ -876,47 +1005,55 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
         final pending = isTodo ? paper.items.where((item) => !item.isDeleted && !item.done).toList() : <PaperItem>[];
         final summary = isTodo
             ? (pending.isEmpty ? '没有未完成待办' : pending.take(2).map((item) => item.text).join(' · '))
-            : (paper.content.trim().isEmpty ? '（空笔记）' : paper.content.trim());
+            : _paperSummary(paper);
         final date = paper.updatedAt > 0
             ? DateFormat('M月d日').format(DateTime.fromMillisecondsSinceEpoch(paper.updatedAt))
             : '';
-        final metadata = [isTodo ? '${pending.length} 项待办' : '笔记', if (date.isNotEmpty) date].join(' · ');
-        return Material(
-          key: ValueKey('compact-${paper.id}'),
-          color: MiuixColors.card,
-          borderRadius: BorderRadius.circular(16),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => _openCompactPaper(paper),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 14),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 3, right: 12),
-                    child: Icon(isTodo ? Icons.check_box_outlined : Icons.notes_rounded,
-                        size: 19, color: MiuixColors.primary),
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(_paperTitle(paper), maxLines: 1, overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: MiuixColors.textPrimary)),
-                        const SizedBox(height: 4),
-                        Text(summary, maxLines: 2, overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 14, height: 1.4, color: MiuixColors.textSecondary)),
-                        const SizedBox(height: 8),
-                        Text(metadata, style: const TextStyle(fontSize: 12, color: MiuixColors.textSecondary)),
-                      ],
+        final metadata = [
+          if (isTodo) '${pending.length} 项待办' else if (paper.type == 'knowledge')
+            '${paper.knowledgeNodes.length} 个知识点' else '笔记',
+          if (date.isNotEmpty) date,
+        ].join(' · ');
+        return Builder(builder: (cardContext) {
+          late final Widget card;
+          card = Material(
+            key: ValueKey('compact-${paper.id}'),
+            color: MiuixColors.card,
+            borderRadius: BorderRadius.circular(16),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => _openCompactPaper(paper, cardContext, card),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 14),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3, right: 12),
+                      child: Icon(_paperIcon(paper.type),
+                          size: 19, color: MiuixColors.primary),
                     ),
-                  ),
-                ],
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(_paperTitle(paper), maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: MiuixColors.textPrimary)),
+                          const SizedBox(height: 4),
+                          Text(summary, maxLines: 2, overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 14, height: 1.4, color: MiuixColors.textSecondary)),
+                          const SizedBox(height: 8),
+                          Text(metadata, style: const TextStyle(fontSize: 12, color: MiuixColors.textSecondary)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-        );
+          );
+          return card;
+        });
       },
     );
   }
@@ -945,6 +1082,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     void close() {
       _flushCompactNoteSave();
       setState(() => _compactPaperId = null);
+    }
+    if (paper.type == 'knowledge') {
+      return KnowledgePaperScreen(
+        key: ValueKey(paper.id),
+        state: _state,
+        paper: paper,
+        close: close,
+        rename: () => _renamePaper(paper),
+        delete: () => _deletePaper(paper),
+        commit: (operation) => _commitKnowledge(paper.id, operation),
+      );
     }
 
     final title = Padding(
@@ -1047,6 +1195,19 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
   }
 
   Widget _buildPaperCard(PaperData paper) {
+    if (paper.type == 'knowledge') {
+      return Builder(builder: (cardContext) {
+        late final Widget card;
+        card = Card(child: ListTile(
+          leading: const Icon(Icons.account_tree_outlined, color: MiuixColors.primary),
+          title: Text(_paperTitle(paper)),
+          subtitle: Text(_paperSummary(paper), maxLines: 2, overflow: TextOverflow.ellipsis),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => _openCompactPaper(paper, cardContext, card),
+        ));
+        return card;
+      });
+    }
     final isTodo = paper.type == 'todo';
 
     return Container(
@@ -1995,12 +2156,29 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('确认删除纸片'),
-        content: Text('确定要删除“${paper.title.isEmpty ? '待办清单' : paper.title}”吗？'),
+        content: Text(paper.type == 'knowledge'
+          ? '删除“${_paperTitle(paper)}”会移除其中的 ${paper.knowledgeNodes.length} 个知识点。'
+          : '确定要删除“${_paperTitle(paper)}”吗？'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
           TextButton(
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(ctx);
+              if (paper.type == 'knowledge') {
+                try {
+                  await _commitKnowledge(paper.id, (edit) => edit.deletePaper());
+                  if (!mounted) return;
+                  if (_compactPaperId == paper.id) setState(() => _compactPaperId = null);
+                  _sweepKnowledgeCache();
+                } catch (_) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('删除未保存，请重试')),
+                    );
+                  }
+                }
+                return;
+              }
               setState(() {
                 _state.papers.removeWhere((p) => p.id == paper.id);
                 _state.recordDeletedPaper(paper.id);
@@ -2079,9 +2257,30 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     );
   }
 
+  Future<void> _commitKnowledge(String paperId, void Function(KnowledgeEdit edit) change) async {
+    final draft = AppState.fromJson(SyncJson.cloneMap(_state.toJson()));
+    final paper = draft.papers.where((paper) => paper.id == paperId && !paper.isDeleted).firstOrNull;
+    if (paper == null) throw StateError('纸片已删除');
+    change(KnowledgeEdit(draft, paper));
+    paper.updatedAt = DateTime.now().millisecondsSinceEpoch;
+    await _publishKnowledgeDraft(draft);
+  }
+
+  Future<void> _publishKnowledgeDraft(AppState draft) async {
+    await SyncManager.saveLocalState(draft);
+    if (!mounted) return;
+    final merged = DataMergeEngine.merge(draft, _state).mergedState;
+    setState(() => SyncJson.apply(_state, merged));
+    _scheduleEditSync();
+  }
+
   void _showCreatePaperDialog() {
-    final titleController = TextEditingController();
-    String selectedType = _state.mobileViewMode == 'compact' && _compactTabs.index == 1 ? 'note' : 'todo';
+    var title = '';
+    var saving = false;
+    String? error;
+    var selectedType = _state.mobileViewMode == 'compact'
+        ? ['todo', 'note', 'knowledge'][_compactTabs.index]
+        : ['todo', 'todo', 'note', 'knowledge'][_tabController.index];
 
     showDialog(
       context: context,
@@ -2092,47 +2291,68 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
             mainAxisSize: MainAxisSize.min,
             children: [
               TextField(
-                controller: titleController,
+                enabled: !saving,
+                onChanged: (value) => title = value,
                 decoration: const InputDecoration(
                   labelText: '纸片标题',
                   hintText: '例如：工作待办、灵感',
                 ),
               ),
               const SizedBox(height: 16),
-              SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(value: 'todo', label: Text('待办清单'), icon: Icon(Icons.check_box_outlined)),
-                  ButtonSegment(value: 'note', label: Text('便签笔记'), icon: Icon(Icons.edit_note_rounded)),
+              DropdownButtonFormField<String>(
+                initialValue: selectedType,
+                decoration: const InputDecoration(labelText: '纸片类型'),
+                items: const [
+                  DropdownMenuItem(value: 'todo', child: Text('待办清单')),
+                  DropdownMenuItem(value: 'note', child: Text('便签笔记')),
+                  DropdownMenuItem(value: 'knowledge', child: Text('知识纸片')),
                 ],
-                selected: {selectedType},
-                onSelectionChanged: (val) {
-                  setDialogState(() => selectedType = val.first);
+                onChanged: saving ? null : (value) {
+                  if (value != null) setDialogState(() => selectedType = value);
                 },
               ),
+              if (error != null) Text(error!),
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+            TextButton(onPressed: saving ? null : () => Navigator.pop(ctx), child: const Text('取消')),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFFD4A373),
                 foregroundColor: Colors.white,
               ),
-              onPressed: () {
-                final title = titleController.text.trim();
+              onPressed: saving ? null : () async {
+                final paper = PaperData(
+                  paperOrder: _state.nextPaperOrder,
+                  title: title.trim().isEmpty && selectedType == 'knowledge' ? '知识纸片' : title.trim(),
+                  type: selectedType,
+                );
+                if (paper.type == 'knowledge') {
+                  setDialogState(() { saving = true; error = null; });
+                  final draft = AppState.fromJson(SyncJson.cloneMap(_state.toJson()))..papers.add(paper);
+                  try {
+                    await _publishKnowledgeDraft(draft);
+                    if (!mounted || !ctx.mounted) return;
+                    Navigator.pop(ctx);
+                    _openCompactPaper(paper);
+                  } catch (_) {
+                    if (ctx.mounted) setDialogState(() { saving = false; error = '未能创建知识纸片，请重试'; });
+                  }
+                  return;
+                }
                 setState(() {
-                  final paper = PaperData(
-                    paperOrder: _state.nextPaperOrder,
-                    title: title,
-                    type: selectedType,
-                  );
                   _state.papers.add(paper);
-                  if (_state.mobileViewMode == 'compact') _compactPaperId = paper.id;
+                  if (_state.mobileViewMode == 'compact') {
+                    _compactTabs.index = _compactTypeIndex(paper.type);
+                    _cardOrigin = null;
+                    _cardPreview = null;
+                    _compactPaperId = paper.id;
+                  }
                 });
                 Navigator.pop(ctx);
                 _saveAndNotify();
               },
-              child: const Text('创建'),
+              child: Text(saving ? '正在创建…' : '创建'),
             ),
           ],
         ),
@@ -2371,6 +2591,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          Card(
+            margin: const EdgeInsets.only(bottom: 16),
+            child: ListTile(
+              leading: const Icon(Icons.account_tree_outlined, color: MiuixColors.primary),
+              title: const Text('知识纸片设置'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const KnowledgeSettingsScreen(),
+              )),
+            ),
+          ),
           Card(
             margin: const EdgeInsets.only(bottom: 16),
             child: ListTile(

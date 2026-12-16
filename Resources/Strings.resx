@@ -1000,4 +1000,144 @@
   <data name="OutlineCompletedGroup" xml:space="preserve"><value>已完成（{0}）</value></data>
   <data name="OutlineReminderEvery" xml:space="preserve"><value>（每 {0} {1} 提醒）</value></data>
   <data name="SyncInvalidEndpoint" xml:space="preserve"><value>服务器未返回有效的 PaperTodo 数据，请检查完整服务地址及应用路径。</value></data>
+  <data name="SyncKnowledgeUnavailable" xml:space="preserve"><value>常规内容已同步。此服务器不支持知识同步，知识纸片保存在本机。</value></data>
+  <data name="SyncOnlyStandardSucceeded" xml:space="preserve"><value>常规内容已同步，知识同步失败（{0}）。</value></data>
+  <data name="SyncOnlyKnowledgeSucceeded" xml:space="preserve"><value>知识纸片已同步，常规内容同步失败（{0}）。</value></data>
+  <data name="KnowledgeAccept" xml:space="preserve"><value>接受</value></data>
+  <data name="KnowledgeAddChild" xml:space="preserve"><value>添加子节点</value></data>
+  <data name="KnowledgeAddRoot" xml:space="preserve"><value>添加根节点下的记录</value></data>
+  <data name="KnowledgeAddSibling" xml:space="preserve"><value>添加同级节点</value></data>
+  <data name="KnowledgeAiConnectionFailed" xml:space="preserve"><value>无法连接整理服务，请检查连接后重试。</value></data>
+  <data name="KnowledgeAiDisclosure" xml:space="preserve"><value>启用 AI 整理后，直接记录会把原文和最多 8 个相关节点的路径与摘录发送给配置的服务，以选择现有归属。手动指定位置时使用该位置。同步收到的记录不会自动发送。</value></data>
+  <data name="KnowledgeAiEnabled" xml:space="preserve"><value>启用 AI 整理</value></data>
+  <data name="KnowledgeCorrecting" xml:space="preserve"><value>整理建议有误，正在请求 AI 修正…</value></data>
+  <data name="KnowledgeProposalCycle" xml:space="preserve"><value>修正后仍有节点循环引用，未应用改动。请缩小整理范围后重试。</value></data>
+  <data name="KnowledgeProposalReference" xml:space="preserve"><value>修正后仍有节点编号重复或引用无效，未应用改动。请缩小范围后重试。</value></data>
+  <data name="KnowledgeProposalFormat" xml:space="preserve"><value>修正后的建议仍不符合整理格式，未应用改动。请缩小范围后重试。</value></data>
+  <data name="KnowledgeAiInvalid" xml:space="preserve"><value>整理结果无效，请重试。</value></data>
+  <data name="KnowledgeAiReady" xml:space="preserve"><value>整理建议已就绪，可以预览。</value></data>
+  <data name="KnowledgeAnalyse" xml:space="preserve"><value>分析</value></data>
+  <data name="KnowledgeAnalysing" xml:space="preserve"><value>正在分析所选记录…</value></data>
+  <data name="KnowledgeAnalysisMode" xml:space="preserve"><value>记录后整理</value></data>
+  <data name="KnowledgeApply" xml:space="preserve"><value>应用</value></data>
+  <data name="KnowledgeArrangeBranch" xml:space="preserve"><value>整理分支</value></data>
+  <data name="KnowledgeAutoPlace" xml:space="preserve"><value>自动放入唯一匹配的现有分支</value></data>
+  <data name="KnowledgeBackToResults" xml:space="preserve"><value>返回搜索结果</value></data>
+  <data name="KnowledgeBackupFailed" xml:space="preserve"><value>无法创建或验证升级前备份。请检查数据目录后重试。</value></data>
+  <data name="KnowledgeBatchCount" xml:space="preserve"><value>将分 {0} 批整理所选记录。</value></data>
+  <data name="KnowledgeBeforeAfter" xml:space="preserve"><value>原位置 {0} → 建议位置 {1}</value></data>
+  <data name="KnowledgeBranchTitle" xml:space="preserve"><value>分支名称</value></data>
+  <data name="KnowledgeCancel" xml:space="preserve"><value>取消</value></data>
+  <data name="KnowledgeCanceled" xml:space="preserve"><value>操作已取消。</value></data>
+  <data name="KnowledgeChoosePlace" xml:space="preserve"><value>换位置</value></data>
+  <data name="KnowledgeClearKey" xml:space="preserve"><value>清除已保存密钥</value></data>
+  <data name="KnowledgeCollapse" xml:space="preserve"><value>折叠</value></data>
+  <data name="KnowledgeConflicts" xml:space="preserve"><value>查看冲突版本</value></data>
+  <data name="KnowledgeDelete" xml:space="preserve"><value>删除节点</value></data>
+  <data name="KnowledgeDeleteCount" xml:space="preserve"><value>删除分支将影响 {0} 个节点。</value></data>
+  <data name="KnowledgeDestination" xml:space="preserve"><value>记录到 {0}</value></data>
+  <data name="KnowledgeDownloadFailed" xml:space="preserve"><value>下载或模型校验失败。请重试。</value></data>
+  <data name="KnowledgeDownloadModel" xml:space="preserve"><value>下载模型</value></data>
+  <data name="KnowledgeDownloadProgress" xml:space="preserve"><value>正在下载模型（{0}%）…</value></data>
+  <data name="KnowledgeDuplicate" xml:space="preserve"><value>已有原文相同的记录。</value></data>
+  <data name="KnowledgeEdit" xml:space="preserve"><value>编辑节点</value></data>
+  <data name="KnowledgeEmpty" xml:space="preserve"><value>在下方记录第一个知识点。</value></data>
+  <data name="KnowledgeEndpoint" xml:space="preserve"><value>服务地址</value></data>
+  <data name="KnowledgeExpand" xml:space="preserve"><value>展开</value></data>
+  <data name="KnowledgeFit" xml:space="preserve"><value>适应窗口</value></data>
+  <data name="KnowledgeFocus" xml:space="preserve"><value>聚焦此分支</value></data>
+  <data name="KnowledgeIndexProgress" xml:space="preserve"><value>语义索引 {0}/{1}</value></data>
+  <data name="KnowledgeInvalidMove" xml:space="preserve"><value>不能将节点移到自己或后代下。</value></data>
+  <data name="KnowledgeInvalidProposal" xml:space="preserve"><value>建议包含无效位置或重复的分支。</value></data>
+  <data name="KnowledgeKey" xml:space="preserve"><value>API 密钥</value></data>
+  <data name="KnowledgeLimited" xml:space="preserve"><value>服务请求过于频繁，稍后重试。</value></data>
+  <data name="KnowledgeLiteral" xml:space="preserve"><value>字面检索与重复提示</value></data>
+  <data name="KnowledgeLocalOrganize" xml:space="preserve"><value>选择要移动的记录，并输入新分支的名称。</value></data>
+  <data name="KnowledgeLocate" xml:space="preserve"><value>定位</value></data>
+  <data name="KnowledgeMakeBranch" xml:space="preserve"><value>整理成分支</value></data>
+  <data name="KnowledgeMap" xml:space="preserve"><value>导图</value></data>
+  <data name="KnowledgeMerge" xml:space="preserve"><value>合并记录</value></data>
+  <data name="KnowledgeModeAutomatic" xml:space="preserve"><value>保存后自动请求 AI</value></data>
+  <data name="KnowledgeModelFallback" xml:space="preserve"><value>语义模型暂不可用，可以继续使用字面搜索。</value></data>
+  <data name="KnowledgeModelInstalled" xml:space="preserve"><value>本地语义模型已安装。</value></data>
+  <data name="KnowledgeModelMissing" xml:space="preserve"><value>尚未安装本地语义模型。</value></data>
+  <data name="KnowledgeModeLocal" xml:space="preserve"><value>仅本地建议</value></data>
+  <data name="KnowledgeModeManual" xml:space="preserve"><value>手动整理</value></data>
+  <data name="KnowledgeMore" xml:space="preserve"><value>更多操作</value></data>
+  <data name="KnowledgeMove" xml:space="preserve"><value>移动节点</value></data>
+  <data name="KnowledgeMoveConflict" xml:space="preserve"><value>此节点有多个位置，选择要保留的位置。</value></data>
+  <data name="KnowledgeNewPaper" xml:space="preserve"><value>新建知识纸片</value></data>
+  <data name="KnowledgeNodeMenu" xml:space="preserve"><value>节点菜单</value></data>
+  <data name="KnowledgeNodeTitle" xml:space="preserve"><value>节点标题</value></data>
+  <data name="KnowledgeNoResults" xml:space="preserve"><value>没有找到相关记录。</value></data>
+  <data name="KnowledgeOrganize" xml:space="preserve"><value>整理</value></data>
+  <data name="KnowledgeOriginal" xml:space="preserve"><value>原文</value></data>
+  <data name="KnowledgePapers" xml:space="preserve"><value>知识纸片</value></data>
+  <data name="KnowledgePending" xml:space="preserve"><value>待整理 {0}</value></data>
+  <data name="KnowledgePlaced" xml:space="preserve"><value>已放到 {0}</value></data>
+  <data name="KnowledgeProposedDestination" xml:space="preserve"><value>归入</value></data>
+  <data name="KnowledgeRequiresParent" xml:space="preserve"><value>需先勾选对应的新分支</value></data>
+  <data name="KnowledgeApplySelected" xml:space="preserve"><value>应用所选改动</value></data>
+  <data name="KnowledgeSelectChange" xml:space="preserve"><value>请至少勾选一项改动。</value></data>
+  <data name="KnowledgePreview" xml:space="preserve"><value>预览整理建议</value></data>
+  <data name="KnowledgePromote" xml:space="preserve"><value>仅删此节点并提升直接子节点</value></data>
+  <data name="KnowledgeProvider" xml:space="preserve"><value>服务类型</value></data>
+  <data name="KnowledgeProviderOllama" xml:space="preserve"><value>Ollama</value></data>
+  <data name="KnowledgeProviderOpenAi" xml:space="preserve"><value>OpenAI 兼容</value></data>
+  <data name="KnowledgeRangeDisclosure" xml:space="preserve"><value>选择要发送给整理服务的记录。原文和相关候选路径将随请求发送。</value></data>
+  <data name="KnowledgeRangeTooLarge" xml:space="preserve"><value>原文超出本次整理范围，请缩小选择后重试。</value></data>
+  <data name="KnowledgeRecord" xml:space="preserve"><value>记录一个知识点</value></data>
+  <data name="KnowledgeRecovery" xml:space="preserve"><value>查看可恢复记录</value></data>
+  <data name="KnowledgeRelated" xml:space="preserve"><value>关联建议 {0}</value></data>
+  <data name="KnowledgeRepair" xml:space="preserve"><value>原位置不可用，请选择新的位置。</value></data>
+  <data name="KnowledgeRestore" xml:space="preserve"><value>恢复副本</value></data>
+  <data name="KnowledgeRetry" xml:space="preserve"><value>重试</value></data>
+  <data name="KnowledgeReturn" xml:space="preserve"><value>返回</value></data>
+  <data name="KnowledgeSaveFailed" xml:space="preserve"><value>保存失败。内容已保留，请重试。</value></data>
+  <data name="KnowledgeSearch" xml:space="preserve"><value>搜索</value></data>
+  <data name="KnowledgeSelectRange" xml:space="preserve"><value>请选择适合此操作的记录。</value></data>
+  <data name="KnowledgeSemantic" xml:space="preserve"><value>本地语义增强</value></data>
+  <data name="KnowledgeSend" xml:space="preserve"><value>记录</value></data>
+  <data name="KnowledgeServiceModel" xml:space="preserve"><value>模型名</value></data>
+  <data name="KnowledgeSettings" xml:space="preserve"><value>知识设置</value></data>
+  <data name="KnowledgeSourceBoth" xml:space="preserve"><value>文字和语义</value></data>
+  <data name="KnowledgeSourceCount" xml:space="preserve"><value>{0} 条记录</value></data>
+  <data name="KnowledgeSourceSemantic" xml:space="preserve"><value>语义</value></data>
+  <data name="KnowledgeSourceText" xml:space="preserve"><value>文字</value></data>
+  <data name="KnowledgeSplit" xml:space="preserve"><value>拆分记录</value></data>
+  <data name="KnowledgeStale" xml:space="preserve"><value>相关内容已经变化，请重新分析。</value></data>
+  <data name="KnowledgeSuggested" xml:space="preserve"><value>建议放到 {0}</value></data>
+  <data name="KnowledgeSummary" xml:space="preserve"><value>摘要 {0}</value></data>
+  <data name="KnowledgeSummaryLabel" xml:space="preserve"><value>摘要</value></data>
+  <data name="KnowledgeTestConnection" xml:space="preserve"><value>测试连接</value></data>
+  <data name="KnowledgeTesting" xml:space="preserve"><value>正在测试连接…</value></data>
+  <data name="KnowledgeTestRequired" xml:space="preserve"><value>启用 AI 整理前请先测试连接。</value></data>
+  <data name="KnowledgeTestSucceeded" xml:space="preserve"><value>连接测试成功。</value></data>
+  <data name="KnowledgeTextConflict" xml:space="preserve"><value>此节点有多个文本版本，选择要保留的版本。</value></data>
+  <data name="KnowledgeTextOnly" xml:space="preserve"><value>仅文字</value></data>
+  <data name="KnowledgeTitlePrefix" xml:space="preserve"><value>知识</value></data>
+  <data name="KnowledgeTree" xml:space="preserve"><value>树形</value></data>
+  <data name="KnowledgeUndo" xml:space="preserve"><value>撤销</value></data>
+  <data name="KnowledgeUndoConflict" xml:space="preserve"><value>本次操作涉及的记录已有更新，无法安全撤销。</value></data>
+  <data name="KnowledgeUninstallModel" xml:space="preserve"><value>卸载模型</value></data>
+  <data name="KnowledgeUseQuery" xml:space="preserve"><value>记录这段搜索文字</value></data>
+  <data name="KnowledgeZoomIn" xml:space="preserve"><value>放大导图</value></data>
+  <data name="KnowledgeZoomOut" xml:space="preserve"><value>缩小导图</value></data>
+  <data name="KnowledgeProviderDeepSeek" xml:space="preserve"><value>DeepSeek</value></data>
+  <data name="KnowledgeAiOrganize" xml:space="preserve"><value>AI 整理</value></data>
+  <data name="KnowledgeBranchDisclosure" xml:space="preserve"><value>选一个分支，AI 将整理它下面的所有节点。选择叶节点时，只整理该节点。</value></data>
+  <data name="KnowledgeNoChanges" xml:space="preserve"><value>AI 未建议改动。</value></data>
+  <data name="KnowledgeNodeText" xml:space="preserve"><value>文本</value></data>
+  <data name="KnowledgeOpAdd" xml:space="preserve"><value>新增</value></data>
+  <data name="KnowledgeOpModify" xml:space="preserve"><value>修改</value></data>
+  <data name="KnowledgeOpMerge" xml:space="preserve"><value>合并（替换原节点）</value></data>
+  <data name="KnowledgeOpSplit" xml:space="preserve"><value>拆分（替换原节点）</value></data>
+  <data name="KnowledgePendingScope" xml:space="preserve"><value>待整理</value></data>
+  <data name="KnowledgeOpMove" xml:space="preserve"><value>移动</value></data>
+  <data name="KnowledgeServiceRejected" xml:space="preserve"><value>整理服务拒绝了请求，请检查模型和服务设置。</value></data>
+  <data name="KnowledgeServiceAuth" xml:space="preserve"><value>整理服务拒绝了凭据或访问权限，请检查 API 密钥。</value></data>
+  <data name="KnowledgeServiceBalance" xml:space="preserve"><value>整理服务的账户余额或配额不足。</value></data>
+  <data name="KnowledgeServiceEndpoint" xml:space="preserve"><value>找不到整理服务的接口或模型，请检查服务地址和模型名。</value></data>
+  <data name="KnowledgeServiceUnavailable" xml:space="preserve"><value>整理服务暂时不可用，请稍后重试。</value></data>
+  <data name="KnowledgeServiceTimeout" xml:space="preserve"><value>等待整理服务响应超时，请重试。</value></data>
 </root>

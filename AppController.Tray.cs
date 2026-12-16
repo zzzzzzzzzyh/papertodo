@@ -450,6 +450,7 @@ public sealed partial class AppController
         _trayMenu.Items.Add(TrayHeader(AppDisplayName));
         _trayMenu.Items.Add(TrayItem(Strings.Get("TrayNewTodo"), () => CreatePaper(PaperTypes.Todo, show: true)));
         _trayMenu.Items.Add(TrayItem(Strings.Get("TrayNewNote"), () => CreatePaper(PaperTypes.Note, show: true)));
+        _trayMenu.Items.Add(TrayItem(Strings.Get("KnowledgeNewPaper"), () => CreatePaper(PaperTypes.Knowledge, show: true)));
         _trayMenu.Items.Add(TraySeparator());
 
         _trayMenu.Items.Add(TrayItem(Strings.Get("TraySettings"), ShowSettingsWindow));
@@ -879,7 +880,7 @@ public sealed partial class AppController
             return "⚡";
         }
 
-        return paper.Type == PaperTypes.Note ? "✎" : "✓";
+        return paper.Type switch { PaperTypes.Knowledge => "♧", PaperTypes.Note => "✎", _ => "✓" };
     }
 
     private static double PaperTypeIconFontSize(PaperData paper)

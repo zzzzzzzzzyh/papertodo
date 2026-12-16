@@ -31,7 +31,7 @@ public sealed partial class AppController : IDisposable
     public SyncWorker? SyncWorker { get; private set; }
 
     private readonly StateStore _store = new();
-    private readonly SyncChangeTracker _syncChanges = new();
+    private SyncChangeTracker _syncChanges = new();
     private readonly Dictionary<string, PaperWindow> _windows = new();
     private readonly DispatcherTimer _saveTimer;
     private readonly DispatcherTimer _topmostRefreshTimer;
@@ -103,6 +103,7 @@ public sealed partial class AppController : IDisposable
     {
         Current = this;
         State = _store.Load();
+        State.KnowledgeActorId = KnowledgeDevice.InstallationActor(_store.FilePath, State.KnowledgeActorId);
         _syncChanges.Capture(State);
         AppTypography.Configure(State.UiFontPreset, State.SystemFontFamilyName);
         ToolTipPreferences.Register(() => State.EnableToolTips);
@@ -496,7 +497,9 @@ public sealed partial class AppController : IDisposable
             newY += 30;
         }
 
-        var paperType = type == PaperTypes.Note ? PaperTypes.Note : PaperTypes.Todo;
+        var paperType = PaperTypes.Normalize(type);
+        var size = PaperLayoutDefaults.DefaultSize(paperType);
+        if (paperType == PaperTypes.Knowledge && !EnsureKnowledgeUpgradeBackup()) return null;
         var paper = new PaperData
         {
             PaperOrder = PaperOrdering.Next(State.Papers),
@@ -504,8 +507,8 @@ public sealed partial class AppController : IDisposable
             Title = PaperTitles.DefaultTitle(paperType, NextTitleNumber(paperType)),
             X = newX,
             Y = newY,
-            Width = type == PaperTypes.Note ? PaperLayoutDefaults.NoteDefaultWidth : PaperLayoutDefaults.TodoDefaultWidth,
-            Height = type == PaperTypes.Note ? PaperLayoutDefaults.NoteDefaultHeight : PaperLayoutDefaults.TodoDefaultHeight,
+            Width = size.Width,
+            Height = size.Height,
             IsVisible = show,
             AlwaysOnTop = sourcePaper?.AlwaysOnTop ?? false
         };
@@ -606,8 +609,8 @@ public sealed partial class AppController : IDisposable
 
     private int NextTitleNumber(string paperType)
     {
-        var normalizedType = paperType == PaperTypes.Note ? PaperTypes.Note : PaperTypes.Todo;
-        var prefix = normalizedType == PaperTypes.Note ? "笔记" : "待办";
+        var normalizedType = PaperTypes.Normalize(paperType);
+        var prefix = PaperTitles.DefaultPrefix(normalizedType);
         var usedNumbers = new HashSet<int>();
 
         foreach (var paper in State.Papers.Where(p => p.Type == normalizedType))
@@ -632,7 +635,7 @@ public sealed partial class AppController : IDisposable
 
     public int TitleNumberFor(PaperData paper)
     {
-        var normalizedType = paper.Type == PaperTypes.Note ? PaperTypes.Note : PaperTypes.Todo;
+        var normalizedType = PaperTypes.Normalize(paper.Type);
         var number = 1;
         foreach (var existing in State.Papers)
         {
@@ -659,12 +662,14 @@ public sealed partial class AppController : IDisposable
 
     public string PaperCapsuleTitle(PaperData paper)
     {
+        if (paper.Type == PaperTypes.Knowledge)
+            return PaperTitles.CleanCustomTitle(PaperTitleText(paper), State.MaxTitleLength);
         return PaperTitles.CapsuleText(paper, TitleNumberFor(paper));
     }
 
     public void UpdatePaperTitle(PaperData paper, string title)
     {
-        var cleaned = PaperTitles.CleanCustomTitle(title, State.MaxTitleLength);
+        var cleaned = PaperTitles.CleanCustomTitle(title, paper.Type == PaperTypes.Knowledge ? PaperTitles.MaxTitleLength : State.MaxTitleLength);
         if (paper.Title == cleaned)
         {
             return;
@@ -675,6 +680,7 @@ public sealed partial class AppController : IDisposable
         {
             window.RefreshPaperTitle();
         }
+        if (paper.Type == PaperTypes.Knowledge) RefreshKnowledgeViews(paper);
         if (paper.Type == PaperTypes.Note)
         {
             RefreshTodoRowsForLinkedNote(paper.Id);
@@ -1411,7 +1417,7 @@ public sealed partial class AppController : IDisposable
         MarkDirty();
     }
 
-    private static void ForceWindowToFront(Window window)
+    internal static void ForceWindowToFront(Window window)
     {
         if (Current.ShouldAvoidFullscreenTopmost && FullscreenForegroundWindowDetector.IsForegroundFullscreen())
         {
@@ -1443,6 +1449,7 @@ public sealed partial class AppController : IDisposable
 
     public void BringPaperToFront(PaperData paper)
     {
+        if (_windows.TryGetValue(paper.Id, out var existing) && existing.TryRaiseKnowledgeDialog()) return;
         if (!_windows.TryGetValue(paper.Id, out var window) || !window.IsVisible)
         {
             if (paper.IsVisible && window?.IsDeepCapsuleSlotVisible == true)
@@ -1466,7 +1473,7 @@ public sealed partial class AppController : IDisposable
 
     public void SetPaperPinnedToDesktop(PaperData paper, bool pinned)
     {
-        if (_isExiting || paper.Type is not (PaperTypes.Todo or PaperTypes.Note))
+        if (_isExiting || paper.Type is not (PaperTypes.Todo or PaperTypes.Note or PaperTypes.Knowledge))
         {
             return;
         }
@@ -1813,6 +1820,11 @@ public sealed partial class AppController : IDisposable
         {
             CloseTodoReminderBubbles(paper.Items.Select(i => i.Id));
         }
+        if (paper.Type == PaperTypes.Knowledge)
+        {
+            KnowledgeDevice.Embeddings.Remove(paper.Id);
+            _knowledgeHistories.Remove(paper.Id);
+        }
 
         if (_windows.TryGetValue(paper.Id, out var window))
         {
@@ -1820,7 +1832,7 @@ public sealed partial class AppController : IDisposable
             _windows.Remove(paper.Id);
         }
 
-        State.RecordDeletedPaper(paper.Id);
+        if (paper.Type != PaperTypes.Knowledge) State.RecordDeletedPaper(paper.Id);
         foreach (var item in paper.Items)
         {
             State.RecordDeletedItem(item.Id, paper.Id);
@@ -1853,8 +1865,24 @@ public sealed partial class AppController : IDisposable
 
     public void ApplySyncMergeResult(AppState mergedState)
     {
+        if ((mergedState.Papers.Any(p => p.Type == PaperTypes.Knowledge) ||
+            mergedState.SyncTombstones.Any(t => t.Type is "knowledgePaper" or "knowledgeNode")) && !EnsureKnowledgeUpgradeBackup())
+            throw new InvalidOperationException(Strings.Get("KnowledgeBackupFailed"));
         _store.CreateSyncBackup(State);
         var activeIds = mergedState.Papers.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+        var knowledgeIds = mergedState.Papers.Where(p => p.Type == PaperTypes.Knowledge)
+            .ToDictionary(p => p.Id, p => p.KnowledgeNodes.Select(node => node.Id).ToHashSet(StringComparer.Ordinal));
+        foreach (var local in State.Papers.Where(p => p.Type == PaperTypes.Knowledge))
+        {
+            if (!knowledgeIds.TryGetValue(local.Id, out var retained))
+            {
+                KnowledgeDevice.Embeddings.Remove(local.Id);
+                _knowledgeHistories.Remove(local.Id);
+                continue;
+            }
+            var removed = local.KnowledgeNodes.Where(node => !retained.Contains(node.Id)).Select(node => node.Id).ToArray();
+            if (removed.Length > 0) KnowledgeDevice.Embeddings.Prune(local.Id, removed);
+        }
 
         // 1. Close windows for papers deleted remotely
         var toClose = _windows.Keys.Where(id => !activeIds.Contains(id)).ToList();
@@ -1942,6 +1970,7 @@ public sealed partial class AppController : IDisposable
 
     public bool IsPaperEmpty(PaperData paper)
     {
+        if (paper.Type == PaperTypes.Knowledge) return paper.KnowledgeNodes.Count == 0;
         if (paper.Type == PaperTypes.Note)
         {
             return string.IsNullOrWhiteSpace(paper.Content);
@@ -2772,12 +2801,12 @@ public sealed partial class AppController : IDisposable
         var originalHeight = paper.Height;
         paper.Width = ClampPaperDimension(
             paper.Width,
-            paper.Type == PaperTypes.Note ? PaperLayoutDefaults.NoteDefaultWidth : PaperLayoutDefaults.TodoDefaultWidth,
+            PaperLayoutDefaults.DefaultSize(paper.Type).Width,
             PaperLayoutDefaults.MinWidth,
             Math.Max(PaperLayoutDefaults.MinWidth, area.Width - 80));
         paper.Height = ClampPaperDimension(
             paper.Height,
-            paper.Type == PaperTypes.Note ? PaperLayoutDefaults.NoteDefaultHeight : PaperLayoutDefaults.TodoDefaultHeight,
+            PaperLayoutDefaults.DefaultSize(paper.Type).Height,
             PaperLayoutDefaults.MinHeight,
             Math.Max(PaperLayoutDefaults.MinHeight, area.Height - 80));
         var resized = DimensionChanged(originalWidth, paper.Width) ||

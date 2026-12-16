@@ -88,11 +88,13 @@ class WebDavSyncProvider with RevisionedStorage implements SyncStorageProvider {
     required this.username,
     required this.password,
     required this.remotePath,
+    SyncChannel channel = SyncChannel.standard,
   }) {
     _baseUrl = url.trim().replaceAll(RegExp(r'/+$'), '');
     var path = remotePath.trim();
     if (path.isEmpty) path = '/papertodo/data.json';
     if (!path.startsWith('/')) path = '/$path';
+    if (channel == SyncChannel.knowledge) path += '.knowledge.json';
     _cleanRemotePath = path;
 
     _headers = {
@@ -213,6 +215,7 @@ class S3SyncProvider with RevisionedStorage implements SyncStorageProvider {
   final String secretKey;
   final String region;
   static const String objectKey = 'papertodo/data.json';
+  final SyncChannel channel;
 
   S3SyncProvider({
     required this.endpoint,
@@ -220,11 +223,13 @@ class S3SyncProvider with RevisionedStorage implements SyncStorageProvider {
     required this.accessKey,
     required this.secretKey,
     required this.region,
+    this.channel = SyncChannel.standard,
   });
 
   Uri _getObjectUri() {
     final cleanEndpoint = endpoint.trim().replaceAll(RegExp(r'/+$'), '');
-    return Uri.parse('$cleanEndpoint/$bucket/$objectKey');
+    final key = channel == SyncChannel.knowledge ? '$objectKey.knowledge.json' : objectKey;
+    return Uri.parse('$cleanEndpoint/$bucket/$key');
   }
 
   @override
@@ -318,8 +323,10 @@ class S3SyncProvider with RevisionedStorage implements SyncStorageProvider {
 class CustomHttpSyncProvider with RevisionedStorage implements SyncStorageProvider {
   final String serverUrl;
   final String token;
+  final SyncChannel channel;
+  String get _syncPath => channel == SyncChannel.knowledge ? '/api/v1/sync/knowledge' : '/api/v1/sync';
 
-  CustomHttpSyncProvider({required this.serverUrl, required this.token});
+  CustomHttpSyncProvider({required this.serverUrl, required this.token, this.channel = SyncChannel.standard});
 
   Uri _getUri(String path) {
     final clean = serverUrl.trim().replaceAll(RegExp(r'/+$'), '');
@@ -331,6 +338,19 @@ class CustomHttpSyncProvider with RevisionedStorage implements SyncStorageProvid
         if (token.isNotEmpty) 'Authorization': 'Bearer $token',
       };
 
+  Future<bool> supportsKnowledge() async {
+    final ping = await http.get(_getUri('/api/v1/ping'), headers: _headers).timeout(const Duration(seconds: 10));
+    if ({404, 405, 501}.contains(ping.statusCode)) return false;
+    if (ping.statusCode != 200) throw HttpException('HTTP ${ping.statusCode}');
+    try {
+      final body = jsonDecode(utf8.decode(ping.bodyBytes));
+      return body is Map && body['app'] == 'PaperTodo.SyncServer' &&
+          body['capabilities'] is List && (body['capabilities'] as List).contains('knowledge');
+    } on FormatException {
+      return false;
+    }
+  }
+
   @override
   Future<SyncTestResult> testConnection() async {
     if (serverUrl.isEmpty) {
@@ -338,9 +358,9 @@ class CustomHttpSyncProvider with RevisionedStorage implements SyncStorageProvid
     }
     try {
       // Older servers expose /ping publicly; it cannot verify the Token.
-      final resp = await http.get(_getUri('/api/v1/sync'), headers: _headers).timeout(const Duration(seconds: 15));
+      final resp = await http.get(_getUri(_syncPath), headers: _headers).timeout(const Duration(seconds: 15));
       if (resp.statusCode == 200) {
-        SyncJson.parse(utf8.decode(resp.bodyBytes));
+        SyncJson.parse(utf8.decode(resp.bodyBytes), channel: channel);
         return SyncTestResult(true, '连接成功，已验证数据读取权限');
       }
       if (resp.statusCode == 401 || resp.statusCode == 403) {
@@ -364,7 +384,7 @@ class CustomHttpSyncProvider with RevisionedStorage implements SyncStorageProvid
 
   @override
   Future<String?> downloadDataJson() async {
-    final resp = await http.get(_getUri('/api/v1/sync'), headers: {..._headers, ...readHeaders})
+    final resp = await http.get(_getUri(_syncPath), headers: {..._headers, ...readHeaders})
         .timeout(const Duration(seconds: 15));
     if (resp.statusCode == 401 || resp.statusCode == 403) {
       throw HttpException('认证失败（HTTP ${resp.statusCode}），请核对服务地址及访问密钥 Token。');
@@ -375,7 +395,7 @@ class CustomHttpSyncProvider with RevisionedStorage implements SyncStorageProvid
   @override
   Future<bool> uploadDataJson(String json) async {
     final resp = await http.post(
-      _getUri('/api/v1/sync'),
+      _getUri(_syncPath),
       headers: {
         ..._headers,
         ...conditionalHeaders,
@@ -388,7 +408,7 @@ class CustomHttpSyncProvider with RevisionedStorage implements SyncStorageProvid
 }
 
 class SyncManager {
-  static final _snapshots = Expando<({String key, SyncSnapshot data})>();
+  static final _snapshots = Expando<Map<SyncChannel, ({String key, SyncSnapshot data})>>();
   static final Map<String, LocalStateStore> _stores = {};
   static final Expando<SyncChangeTracker> _trackers = Expando();
   static Future<SyncTestResult>? _inFlight;
@@ -396,16 +416,16 @@ class SyncManager {
   static SyncChangeTracker _tracker(AppState state) =>
       _trackers[state] ??= (SyncChangeTracker()..capture(state));
 
-  static SyncStorageProvider createProvider(AppState state) {
+  static SyncStorageProvider createProvider(AppState state, {SyncChannel channel = SyncChannel.standard}) {
     switch (state.syncProvider) {
       case 's3':
         return S3SyncProvider(endpoint: state.syncS3Endpoint, bucket: state.syncS3Bucket,
-          accessKey: state.syncS3AccessKey, secretKey: state.syncS3SecretKey, region: state.syncS3Region);
+          accessKey: state.syncS3AccessKey, secretKey: state.syncS3SecretKey, region: state.syncS3Region, channel: channel);
       case 'custom':
-        return CustomHttpSyncProvider(serverUrl: state.syncCustomServerUrl, token: state.syncCustomToken);
+        return CustomHttpSyncProvider(serverUrl: state.syncCustomServerUrl, token: state.syncCustomToken, channel: channel);
       default:
         return WebDavSyncProvider(url: state.syncWebDavUrl, username: state.syncWebDavUsername,
-          password: state.syncWebDavPassword, remotePath: state.syncWebDavRemotePath);
+          password: state.syncWebDavPassword, remotePath: state.syncWebDavRemotePath, channel: channel);
     }
   }
 
@@ -451,82 +471,136 @@ class SyncManager {
   static Future<SyncTestResult> sync(AppState state) {
     final running = _inFlight;
     if (running != null) return running;
-    final operation = _retrySync(state);
+    final operation = _sync(state);
     _inFlight = operation;
     return operation.whenComplete(() {
       if (identical(_inFlight, operation)) _inFlight = null;
     });
   }
 
-  static Future<SyncTestResult> _retrySync(AppState state) async {
-    for (var attempt = 0; ; attempt++) {
-      try { return await _sync(state); }
-      on SyncConflictException catch (error) {
-        _snapshots[state] = null;
-        if (attempt < 2) continue;
-        state.lastSyncStatus = error.toString();
-        await saveLocalState(state);
-        return SyncTestResult(false, state.lastSyncStatus);
-      }
+  static String _configuration(AppState state) => jsonEncode([
+    state.syncEnabled, state.syncProvider,
+    state.syncWebDavUrl, state.syncWebDavUsername, state.syncWebDavPassword, state.syncWebDavRemotePath,
+    state.syncS3Endpoint, state.syncS3Bucket, state.syncS3AccessKey, state.syncS3SecretKey, state.syncS3Region,
+    state.syncCustomServerUrl, state.syncCustomToken,
+  ]);
+
+  static bool _hasKnowledge(AppState state) => state.papers.any((p) => p.type == 'knowledge') ||
+      state.syncTombstones.any(SyncJson.isKnowledgeDeletion);
+
+  static void _checkConfiguration(AppState state, String configuration) {
+    if (!state.syncEnabled || configuration != _configuration(state)) {
+      throw const _SyncConfigurationChanged();
     }
   }
-
-  static String _configuration(AppState state) => jsonEncode(
-    state.toJson()..removeWhere((key, _) => !key.startsWith('sync') ||
-        const {'syncTombstones', 'syncIntervalSeconds', 'syncBackgroundMinutes', 'syncOnOpen', 'syncOnChange'}.contains(key)));
 
   static Future<SyncTestResult> _sync(AppState state) async {
     if (!state.syncEnabled) return SyncTestResult(false, '未开启同步');
     final configuration = _configuration(state);
     try {
       await saveLocalState(state);
-      final provider = createProvider(state);
-      final key = sha256.convert(utf8.encode(configuration)).toString();
-      final previous = _snapshots[state];
-      provider.cached = previous?.key == key ? previous?.data : null;
-      var remoteJson = await provider.downloadDataJson();
-      if (!state.syncEnabled || configuration != _configuration(state)) {
-        return SyncTestResult(false, '同步配置已更改，请重试。');
+      final standard = await _syncChannel(state, configuration, SyncChannel.standard);
+      final knowledge = await _syncChannel(state, configuration, SyncChannel.knowledge);
+      final unavailableMessage = knowledge.unavailable && _hasKnowledge(state);
+      final success = standard.error == null && knowledge.error == null && !unavailableMessage;
+      if (standard.error == null || knowledge.error == null && !knowledge.unavailable) {
+        state.lastSyncTimeUtc = DateTime.now().millisecondsSinceEpoch;
       }
-      await refreshLocalState(state);
-      var needUpload = remoteJson == null;
-      final alreadyCurrent = remoteJson != null && provider.notModified &&
-          jsonEncode(SyncJson.document(state)) == remoteJson;
-      if (remoteJson != null && !alreadyCurrent) {
-        final remote = SyncJson.parse(remoteJson);
-        final merged = DataMergeEngine.merge(state, remote);
-        SyncJson.apply(state, merged.mergedState);
-        _tracker(state).capture(state);
-        final remoteKeys = (jsonDecode(remoteJson) as Map).keys;
-        needUpload = merged.hasChangesToRemote ||
-            remoteKeys.any((key) => !{'schemaVersion', 'papers', 'syncTombstones'}.contains(key));
-      }
-      if (needUpload) {
-        // Persist the merge before networking again; the previous local copy is backed up.
-        await saveLocalState(state);
-        if (!state.syncEnabled || configuration != _configuration(state)) {
-          return SyncTestResult(false, '同步配置已更改，请重试。');
-        }
-        remoteJson = jsonEncode(SyncJson.document(state));
-        if (!await provider.uploadDataJson(remoteJson)) {
-          throw const HttpException('云端拒绝写入，本地更改已保留，等待下次同步。');
-        }
-      }
-      if (!state.syncEnabled || configuration != _configuration(state)) {
-        return SyncTestResult(false, '同步配置已更改，请重试。');
-      }
-      final snapshot = provider.snapshot(remoteJson!);
-      _snapshots[state] = snapshot == null ? null : (key: key, data: snapshot);
-      state.lastSyncTimeUtc = DateTime.now().millisecondsSinceEpoch;
-      state.lastSyncStatus = '同步成功';
+      state.lastSyncStatus = switch ((standard.error, knowledge.error, knowledge.unavailable)) {
+        (null, null, false) => '同步成功',
+        (null, null, true) => unavailableMessage ? '常规内容已同步。此服务器不支持知识同步，知识纸片保存在本机。' : '同步成功',
+        (null, final error?, _) => '常规内容已同步，知识同步失败（$error）。',
+        (final error?, null, false) => '知识纸片已同步，常规内容同步失败（$error）。',
+        (final error?, null, true) => unavailableMessage
+            ? '常规内容同步失败（$error）。此服务器不支持知识同步，知识纸片保存在本机。'
+            : '同步失败：$error',
+        (final first?, final second?, _) => '同步失败：常规内容（$first），知识纸片（$second）。',
+      };
       await saveLocalState(state);
-      return SyncTestResult(true, state.lastSyncStatus);
-    } on SyncConflictException {
-      rethrow;
+      return SyncTestResult(success, state.lastSyncStatus);
+    } on _SyncConfigurationChanged {
+      return SyncTestResult(false, '同步配置已更改，请重试。');
     } catch (error) {
       state.lastSyncStatus = '同步失败: $error';
       try { await saveLocalState(state); } catch (_) { /* Keep a failed load read-only. */ }
       return SyncTestResult(false, state.lastSyncStatus);
     }
   }
+
+  static Future<({String? error, bool unavailable})> _syncChannel(
+      AppState state, String configuration, SyncChannel channel) async {
+    _checkConfiguration(state, configuration);
+    final snapshots = _snapshots[state] ??= {};
+    try {
+      final provider = createProvider(state, channel: channel);
+      if (channel == SyncChannel.knowledge && provider is CustomHttpSyncProvider &&
+          !await provider.supportsKnowledge()) {
+        _checkConfiguration(state, configuration);
+        snapshots.remove(channel);
+        return (error: null, unavailable: true);
+      }
+      final key = sha256.convert(utf8.encode(configuration)).toString();
+      final previous = snapshots[channel];
+      provider.cached = previous?.key == key ? previous?.data : null;
+      for (var attempt = 0; ; attempt++) {
+        try {
+          final remote = await _syncOnce(state, configuration, channel, provider);
+          final snapshot = remote == null ? null : provider.snapshot(remote);
+          if (snapshot == null) {
+            snapshots.remove(channel);
+          } else {
+            snapshots[channel] = (key: key, data: snapshot);
+          }
+          return (error: null, unavailable: false);
+        } on SyncConflictException {
+          if (attempt >= 2) rethrow;
+          provider.cached = null;
+        }
+      }
+    } on _SyncConfigurationChanged {
+      rethrow;
+    } catch (error) {
+      _checkConfiguration(state, configuration);
+      snapshots.remove(channel);
+      return (error: error.toString(), unavailable: false);
+    }
+  }
+
+  static Future<String?> _syncOnce(AppState state, String configuration, SyncChannel channel,
+      SyncStorageProvider provider) async {
+    var remoteJson = await provider.downloadDataJson();
+    _checkConfiguration(state, configuration);
+    await refreshLocalState(state);
+    _checkConfiguration(state, configuration);
+    if (remoteJson == null && channel == SyncChannel.knowledge && !_hasKnowledge(state)) return null;
+    var needUpload = remoteJson == null;
+    final alreadyCurrent = remoteJson != null && provider.notModified &&
+        jsonEncode(SyncJson.document(state, channel: channel)) == remoteJson;
+    if (remoteJson != null && !alreadyCurrent) {
+      final remote = SyncJson.parse(remoteJson, channel: channel);
+      final merged = DataMergeEngine.merge(state, remote, channel: channel);
+      if (merged.hasChangesToLocal) {
+        SyncJson.apply(state, merged.mergedState);
+        _tracker(state).capture(state);
+        await saveLocalState(state);
+      }
+      final remoteKeys = (jsonDecode(remoteJson) as Map).keys;
+      needUpload = merged.hasChangesToRemote ||
+          remoteKeys.any((key) => !{'schemaVersion', 'papers', 'syncTombstones'}.contains(key));
+    }
+    if (needUpload) {
+      await saveLocalState(state);
+      _checkConfiguration(state, configuration);
+      remoteJson = jsonEncode(SyncJson.document(state, channel: channel));
+      if (!await provider.uploadDataJson(remoteJson)) {
+        throw const HttpException('云端拒绝写入，本地更改已保留，等待下次同步。');
+      }
+    }
+    _checkConfiguration(state, configuration);
+    return remoteJson;
+  }
+}
+
+class _SyncConfigurationChanged implements Exception {
+  const _SyncConfigurationChanged();
 }

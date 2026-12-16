@@ -24,9 +24,15 @@ public static class PaperTitles
 
     public static string DefaultTitle(string paperType, int number)
     {
-        var prefix = paperType == PaperTypes.Note ? "笔记" : "待办";
-        return prefix + Math.Max(1, number).ToString(CultureInfo.InvariantCulture);
+        return DefaultPrefix(paperType) + Math.Max(1, number).ToString(CultureInfo.InvariantCulture);
     }
+
+    public static string DefaultPrefix(string paperType) => paperType switch
+    {
+        PaperTypes.Knowledge => Strings.Get("KnowledgeTitlePrefix"),
+        PaperTypes.Note => "笔记",
+        _ => "待办"
+    };
 
     public static string CleanCustomTitle(string? title)
     {

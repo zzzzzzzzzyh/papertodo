@@ -16,11 +16,12 @@ import (
 )
 
 var (
-	portFlag    = flag.Int("port", 8080, "HTTP server listening port")
-	hostFlag    = flag.String("host", "127.0.0.1", "HTTP server listening host")
-	dataDirFlag = flag.String("data-dir", "./data", "Directory to store sync data")
-	tokenFlag   = flag.String("token", "", "Pre-shared authorization token (Bearer)")
-	mutex       sync.RWMutex
+	portFlag       = flag.Int("port", 8080, "HTTP server listening port")
+	hostFlag       = flag.String("host", "127.0.0.1", "HTTP server listening host")
+	dataDirFlag    = flag.String("data-dir", "./data", "Directory to store sync data")
+	tokenFlag      = flag.String("token", "", "Pre-shared authorization token (Bearer)")
+	mutex          sync.RWMutex
+	knowledgeMutex sync.RWMutex
 )
 
 func main() {
@@ -54,6 +55,7 @@ func main() {
 
 	http.HandleFunc("/api/v1/ping", authMiddleware(handlePing))
 	http.HandleFunc("/api/v1/sync", authMiddleware(handleSync))
+	http.HandleFunc("/api/v1/sync/knowledge", authMiddleware(handleKnowledgeSync))
 	http.HandleFunc("/api/v1/backup/export", authMiddleware(handleExportBackup))
 
 	addr := fmt.Sprintf("%s:%d", *hostFlag, *portFlag)
@@ -106,7 +108,7 @@ func handlePing(w http.ResponseWriter, r *http.Request) {
 	os.Remove(probe.Name())
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte(`{"status":"ok","app":"PaperTodo.SyncServer","version":"0.0.2"}`))
+	w.Write([]byte(`{"status":"ok","app":"PaperTodo.SyncServer","version":"0.0.2","capabilities":["knowledge"]}`))
 }
 
 func getDataFilePath() string {
@@ -114,12 +116,25 @@ func getDataFilePath() string {
 }
 
 func handleSync(w http.ResponseWriter, r *http.Request) {
+	syncDocument(w, r, false, &mutex)
+}
+
+func handleKnowledgeSync(w http.ResponseWriter, r *http.Request) {
+	syncDocument(w, r, true, &knowledgeMutex)
+}
+
+func syncDocument(w http.ResponseWriter, r *http.Request, knowledge bool, lock *sync.RWMutex) {
+	filePath := getDataFilePath()
+	backupPrefix := "data-"
+	if knowledge {
+		filePath += ".knowledge.json"
+		backupPrefix = "knowledge-"
+	}
 	switch r.Method {
 	case http.MethodGet:
-		mutex.RLock()
-		defer mutex.RUnlock()
+		lock.RLock()
+		defer lock.RUnlock()
 
-		filePath := getDataFilePath()
 		if _, err := os.Stat(filePath); os.IsNotExist(err) {
 			http.Error(w, `{"error": "File not found"}`, http.StatusNotFound)
 			return
@@ -147,16 +162,15 @@ func handleSync(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		body, err = sharedDocument(body)
+		body, err = sharedDocument(body, knowledge)
 		if err != nil {
 			http.Error(w, `{"error": "Invalid JSON payload"}`, http.StatusBadRequest)
 			return
 		}
 
-		mutex.Lock()
-		defer mutex.Unlock()
+		lock.Lock()
+		defer lock.Unlock()
 
-		filePath := getDataFilePath()
 		previous, readErr := os.ReadFile(filePath)
 		exists := readErr == nil
 		if readErr != nil && !os.IsNotExist(readErr) {
@@ -175,12 +189,12 @@ func handleSync(w http.ResponseWriter, r *http.Request) {
 		// If file exists, create a rolling backup before overwriting
 		if _, err := os.Stat(filePath); err == nil {
 			timestamp := time.Now().UTC().Format("20060102-150405.000000000")
-			backupFile := filepath.Join(*dataDirFlag, "backups", fmt.Sprintf("data-%s.json", timestamp))
+			backupFile := filepath.Join(*dataDirFlag, "backups", backupPrefix+timestamp+".json")
 			if err := copyFile(filePath, backupFile); err != nil {
 				http.Error(w, "Backup failed; existing data was preserved", http.StatusInternalServerError)
 				return
 			}
-			cleanOldBackups(filepath.Join(*dataDirFlag, "backups"), 30)
+			cleanOldBackups(filepath.Join(*dataDirFlag, "backups"), backupPrefix, 30)
 		}
 
 		// Atomic write
@@ -207,10 +221,17 @@ func handleSync(w http.ResponseWriter, r *http.Request) {
 
 func revision(data []byte) string { return fmt.Sprintf(`"%x"`, sha256.Sum256(data)) }
 
-func sharedDocument(body []byte) ([]byte, error) {
+func sharedDocument(body []byte, knowledge bool) ([]byte, error) {
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(body, &root); err != nil {
 		return nil, err
+	}
+	version := json.RawMessage(`1`)
+	if knowledge {
+		if string(root["schemaVersion"]) != "2" {
+			return nil, fmt.Errorf("knowledge document requires schema version 2")
+		}
+		version = json.RawMessage(`2`)
 	}
 	var papers []map[string]json.RawMessage
 	if root["papers"] == nil || string(root["papers"]) == "null" {
@@ -226,17 +247,56 @@ func sharedDocument(body []byte) ([]byte, error) {
 			return nil, fmt.Errorf("invalid paper ID")
 		}
 		ids[id] = true
+		var paperType string
+		if raw := paper["type"]; raw != nil {
+			if err := json.Unmarshal(raw, &paperType); err != nil {
+				return nil, err
+			}
+		}
+		if (paperType == "knowledge") != knowledge {
+			return nil, fmt.Errorf("paper belongs to a different sync channel")
+		}
+		if knowledge {
+			if raw := paper["knowledgeNodes"]; raw != nil {
+				var nodes []struct {
+					ID string `json:"id"`
+				}
+				if err := json.Unmarshal(raw, &nodes); err != nil || nodes == nil {
+					return nil, fmt.Errorf("invalid knowledge node list")
+				}
+				nodeIDs := map[string]bool{}
+				for _, node := range nodes {
+					if strings.TrimSpace(node.ID) == "" || nodeIDs[node.ID] {
+						return nil, fmt.Errorf("missing or duplicate knowledge node ID")
+					}
+					nodeIDs[node.ID] = true
+				}
+			}
+		}
 	}
 	tombstones := root["syncTombstones"]
 	if tombstones == nil {
 		tombstones = json.RawMessage(`[]`)
 	}
-	var records []json.RawMessage
+	var records []struct {
+		Type          string `json:"type"`
+		ID            string `json:"id"`
+		ParentPaperID string `json:"parentPaperId"`
+	}
 	if err := json.Unmarshal(tombstones, &records); err != nil {
 		return nil, err
 	}
+	for _, record := range records {
+		if (record.Type == "knowledgePaper" || record.Type == "knowledgeNode") != knowledge {
+			return nil, fmt.Errorf("deletion belongs to a different sync channel")
+		}
+		if knowledge && (strings.TrimSpace(record.ID) == "" ||
+			(record.Type == "knowledgeNode" && strings.TrimSpace(record.ParentPaperID) == "")) {
+			return nil, fmt.Errorf("missing knowledge deletion ID or parent paper")
+		}
+	}
 	// Also sanitize older clients that still upload their complete local settings.
-	return json.Marshal(map[string]json.RawMessage{"schemaVersion": json.RawMessage(`1`), "papers": root["papers"], "syncTombstones": tombstones})
+	return json.Marshal(map[string]json.RawMessage{"schemaVersion": version, "papers": root["papers"], "syncTombstones": tombstones})
 }
 
 func writeFlushed(path string, data []byte) error {
@@ -286,15 +346,21 @@ func copyFile(src, dst string) error {
 	return err
 }
 
-func cleanOldBackups(dir string, maxKeep int) {
+func cleanOldBackups(dir string, prefix string, maxKeep int) {
 	files, err := os.ReadDir(dir)
-	if err != nil || len(files) <= maxKeep {
+	if err != nil {
 		return
+	}
+	var matching []os.DirEntry
+	for _, file := range files {
+		if !file.IsDir() && strings.HasPrefix(file.Name(), prefix) {
+			matching = append(matching, file)
+		}
 	}
 
 	// Remove older files
-	excess := len(files) - maxKeep
+	excess := len(matching) - maxKeep
 	for i := 0; i < excess; i++ {
-		_ = os.Remove(filepath.Join(dir, files[i].Name()))
+		_ = os.Remove(filepath.Join(dir, matching[i].Name()))
 	}
 }
