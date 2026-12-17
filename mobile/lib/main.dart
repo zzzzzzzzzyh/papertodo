@@ -1090,7 +1090,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
 
   Widget _buildCompactDetail(PaperData paper) {
     final isTodo = paper.type == 'todo';
-    final items = paper.items.where((item) => !item.isDeleted).toList();
+    final items = paper.items.where((item) => !item.isDeleted && !item.done).toList();
+    final completed = paper.items.where((item) => !item.isDeleted && item.done).toList();
     void close() {
       _flushCompactNoteSave();
       setState(() => _compactPaperId = null);
@@ -1159,32 +1160,46 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
           ],
         ),
         body: isTodo
-            ? ReorderableListView.builder(
+            ? CustomScrollView(
                 key: ValueKey('compact-detail-${paper.id}'),
-                padding: const EdgeInsets.fromLTRB(22, 16, 14, 32),
-                header: title,
-                footer: _buildFastAppendRow(paper),
-                itemCount: items.length,
-                buildDefaultDragHandles: false,
-                onReorderItem: (from, to) {
-                  if (from != to) _moveTodo(paper, items[from].id, items[to].id, after: from < to);
-                },
-                itemBuilder: (_, index) {
-                  final item = items[index];
-                  return Row(
-                    key: ValueKey(item.id),
-                    children: [
-                      Expanded(child: _buildTodoRow(paper, item)),
-                      ReorderableDragStartListener(
-                        index: index,
-                        child: const SizedBox.square(
-                          dimension: 40,
-                          child: Icon(Icons.drag_handle, size: 20, semanticLabel: '拖动待办排序'),
-                        ),
+                slivers: [
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(22, 16, 14, 32),
+                    sliver: SliverMainAxisGroup(slivers: [
+                      SliverToBoxAdapter(child: title),
+                      SliverReorderableList(
+                        itemCount: items.length,
+                        onReorderItem: (from, to) {
+                          if (from != to) _moveTodo(paper, items[from].id, items[to].id, after: from < to);
+                        },
+                        itemBuilder: (_, index) {
+                          final item = items[index];
+                          return Row(
+                            key: ValueKey(item.id),
+                            children: [
+                              Expanded(child: _buildTodoRow(paper, item)),
+                              ReorderableDragStartListener(
+                                index: index,
+                                child: const SizedBox.square(
+                                  dimension: 40,
+                                  child: Icon(Icons.drag_handle, size: 20, semanticLabel: '拖动待办排序'),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
                       ),
-                    ],
-                  );
-                },
+                      SliverToBoxAdapter(child: _buildFastAppendRow(paper)),
+                      if (completed.isNotEmpty) ...[
+                        SliverToBoxAdapter(child: _completedTodoHeading()),
+                        SliverList.builder(
+                          itemCount: completed.length,
+                          itemBuilder: (_, index) => _buildTodoRow(paper, completed[index]),
+                        ),
+                      ],
+                    ]),
+                  ),
+                ],
               )
             : Padding(
                 padding: const EdgeInsets.fromLTRB(22, 16, 22, 16),
@@ -1299,9 +1314,15 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
             ),
             const Divider(height: 18, thickness: 0.5, color: MiuixColors.divider),
             if (isTodo) ...[
-              ...paper.items.map((item) => _buildTodoRow(paper, item)),
+              for (final item in paper.items)
+                if (!item.isDeleted && !item.done) _buildTodoRow(paper, item),
               const SizedBox(height: 8),
               _buildFastAppendRow(paper),
+              if (paper.items.any((item) => !item.isDeleted && item.done)) ...[
+                _completedTodoHeading(),
+                for (final item in paper.items)
+                  if (!item.isDeleted && item.done) _buildTodoRow(paper, item),
+              ],
             ] else ...[
               Text(
                 paper.content.isEmpty ? '（空笔记）' : paper.content,
@@ -1330,6 +1351,22 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     );
   }
 
+  Widget _completedTodoHeading() => const Padding(
+    padding: EdgeInsets.only(top: 18, bottom: 4, left: 12),
+    child: Text('已完成', style: TextStyle(
+      fontSize: 14, fontWeight: FontWeight.w600, color: MiuixColors.textSecondary,
+    )),
+  );
+
+  void _setTodoDone(PaperData paper, PaperItem item, bool done) {
+    setState(() {
+      item.done = done;
+      item.updatedAt = DateTime.now().millisecondsSinceEpoch;
+      paper.updatedAt = item.updatedAt;
+    });
+    _saveAndNotify();
+  }
+
   Widget _buildTodoRow(PaperData paper, PaperItem item) {
     final hasDue = item.dueAtLocal != null && item.dueAtLocal!.isNotEmpty;
     final hasLinkedNote = item.linkedNoteId != null && item.linkedNoteId!.isNotEmpty;
@@ -1351,14 +1388,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
         _saveAndNotify();
       },
       child: InkWell(
-        onTap: () {
-          setState(() {
-            item.done = !item.done;
-            item.updatedAt = DateTime.now().millisecondsSinceEpoch;
-            paper.updatedAt = item.updatedAt;
-          });
-          _saveAndNotify();
-        },
+        onTap: () => _setTodoDone(paper, item, !item.done),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Row(
@@ -1372,14 +1402,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                   checkColor: Colors.white,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                   side: const BorderSide(color: Color(0xFFC7C7CC), width: 1.5),
-                  onChanged: (val) {
-                    setState(() {
-                      item.done = val ?? false;
-                      item.updatedAt = DateTime.now().millisecondsSinceEpoch;
-                      paper.updatedAt = item.updatedAt;
-                    });
-                    _saveAndNotify();
-                  },
+                  onChanged: (val) => _setTodoDone(paper, item, val ?? false),
                 ),
               ),
               Expanded(
@@ -1389,7 +1412,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       InkWell(
-                        onTap: () => _editColumnDialog(paper, item, 1),
+                        onTap: item.done
+                            ? () => _setTodoDone(paper, item, false)
+                            : () => _editColumnDialog(paper, item, 1),
                         borderRadius: BorderRadius.circular(4),
                         child: Text(
                           item.text,
@@ -2049,9 +2074,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     final paper = _livePaper(paperId);
     final text = input.trim();
     if (paper == null || paper.type != 'todo' || text.isEmpty) return;
-    final nextOrder = paper.items.fold<int>(0, (next, item) => item.order >= next ? item.order + 1 : next);
     setState(() {
-      paper.items.add(PaperItem(text: text, order: nextOrder));
+      var firstOrder = paper.items.fold<int>(1, (first, item) => item.order < first ? item.order : first);
+      // Windows reads item ranks as signed 32-bit integers.
+      if (firstOrder <= -0x80000000) {
+        for (var i = 0; i < paper.items.length; i++) {
+          paper.items[i].order = i + 1;
+          paper.items[i].presentSyncFields?.add('order');
+        }
+        firstOrder = 1;
+      }
+      paper.items.insert(0, PaperItem(text: text, order: firstOrder - 1));
       paper.updatedAt = DateTime.now().millisecondsSinceEpoch;
     });
     _saveAndNotify();

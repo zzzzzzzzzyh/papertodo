@@ -46,7 +46,9 @@ class CompanionTestRunner : Instrumentation() {
             // Isolate selection checks from launcher-owned IDs in the integration package.
             val widgets = intArrayOf(-101, -102)
             val other = JSONObject().put("id", "other").put("items", org.json.JSONArray().put(
-                JSONObject().put("id", "only").put("text", "example")))
+                JSONObject().put("id", "only").put("text", "example")).put(
+                JSONObject().put("id", "completed").put("text", "example complete").put("done", true)))
+            val activeCount = (0 until todoItems.length()).count { !todoItems.getJSONObject(it).optBoolean("done") }
             val note = JSONObject().put("id", "preview").put("type", "note").put("preview", "note preview")
             val choices = org.json.JSONArray().put(todo).put(other).put(note)
             CompanionCache.update(context, JSONObject().put("papers", choices).toString())
@@ -63,13 +65,13 @@ class CompanionTestRunner : Instrumentation() {
                 check(WidgetPaperPicker.appearance(context, widgets[1]) == dark && dark.alpha == 204)
                 first.onDataSetChanged()
                 second.onDataSetChanged()
-                check(first.getCount() == 1 && second.getCount() == todoItems.length())
+                check(first.getCount() == 1 && second.getCount() == activeCount)
                 WidgetPaperPicker.save(context, widgets[0], "preview", mint)
                 first.onDataSetChanged()
                 check(first.getCount() == 0 && WidgetPaperPicker.choices(context)["preview"]?.preview == "note preview")
                 WidgetPaperPicker.save(context, widgets[0], "missing", mint)
                 first.onDataSetChanged()
-                check(first.getCount() == 0 && second.getCount() == todoItems.length())
+                check(first.getCount() == 0 && second.getCount() == activeCount)
             } finally {
                 WidgetPaperPicker.clear(context, widgets)
             }
@@ -80,6 +82,9 @@ class CompanionTestRunner : Instrumentation() {
             check(CompanionCache.actions(context).length() == 1) { "Widget action not durable" }
             val cachedItems = CompanionCache.state(context).getJSONArray("papers").getJSONObject(0).getJSONArray("items")
             check((0 until cachedItems.length()).map { cachedItems.getJSONObject(it) }.any { it.optString("id") == "item" && it.optBoolean("done") })
+            val refreshed = PaperTodoWidgetService.Factory(context, widgets[0])
+            refreshed.onDataSetChanged()
+            check((0 until refreshed.getCount()).none { refreshed.getItemId(it) == "item".hashCode().toLong() })
             val engineCount = arguments.getString("parallelEngines")?.toInt()?.coerceIn(1, 2) ?: 1
             val done = CountDownLatch(engineCount)
             var retry = false

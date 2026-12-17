@@ -268,7 +268,10 @@ void main() {
     final file = File('${directory.path}/data.json');
     await tester.runAsync(() => file.writeAsString(jsonEncode(AppState(papers: [
       PaperData(id: 'note', type: 'note', title: '关联笔记', content: '笔记正文'),
-      PaperData(id: 'todo', title: '关联待办', items: [PaperItem(id: 'item', text: '待办内容')]),
+      PaperData(id: 'todo', title: '关联待办', items: [
+        PaperItem(id: 'item', text: '待办内容'),
+        PaperItem(id: 'done', text: '已完成的事项', order: 1, done: true),
+      ]),
     ]).toJson())));
     await tester.pumpWidget(const PaperTodoApp());
     await finishLoading(tester);
@@ -296,11 +299,19 @@ void main() {
     expect(find.text('关联待办'), findsOneWidget);
     expect(find.text('待办内容'), findsOneWidget);
     expect(find.text('从小组件添加'), findsOneWidget);
-    final list = tester.widget<ReorderableListView>(find.byType(ReorderableListView));
-    list.onReorderItem!(1, 0);
-    await tester.pumpAndSettle();
     expect(tester.getTopLeft(find.text('从小组件添加')).dy,
         lessThan(tester.getTopLeft(find.text('待办内容')).dy));
+    expect(tester.getTopLeft(find.text('待办内容')).dy,
+        lessThan(tester.getTopLeft(find.text('已完成')).dy));
+    await tester.tap(find.text('已完成的事项'));
+    await tester.pumpAndSettle();
+    expect(find.text('已完成'), findsNothing);
+    final list = tester.widget<SliverReorderableList>(find.byType(SliverReorderableList));
+    expect(list.itemCount, 3);
+    list.onReorderItem!(2, 1);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('从小组件添加')).dy,
+        lessThan(tester.getTopLeft(find.text('已完成的事项')).dy));
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(Tab, '全部'), findsOneWidget);
@@ -311,8 +322,10 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 15));
         return AppState.fromJson(jsonDecode(await file.readAsString()));
       });
+      final savedItems = saved?.papers.where((p) => p.id == 'todo').first.items;
       if (saved?.papers.where((p) => p.id == 'note').first.title == '改名后的笔记' &&
-          saved?.papers.where((p) => p.id == 'todo').first.items.first.text == '从小组件添加') {
+          savedItems?.length == 3 && savedItems?[1].text == '已完成的事项' &&
+          savedItems?[1].done == false) {
         break;
       }
     }
@@ -322,8 +335,9 @@ void main() {
     }
     expect(saved?.papers.where((p) => p.id == 'note').first.title, '改名后的笔记');
     final todos = saved?.papers.where((p) => p.id == 'todo').first.items;
-    expect(todos?.map((item) => item.text), ['从小组件添加', '待办内容']);
-    expect(todos?.map((item) => item.order), [0, 1]);
+    expect(todos?.map((item) => item.text), ['从小组件添加', '已完成的事项', '待办内容']);
+    expect(todos?.map((item) => item.order), [0, 1, 2]);
+    expect(todos?[1].done, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

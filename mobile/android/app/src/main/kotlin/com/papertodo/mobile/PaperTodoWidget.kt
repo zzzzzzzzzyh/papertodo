@@ -7,7 +7,6 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.graphics.Paint
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -259,7 +258,7 @@ class PaperTodoWidgetService : RemoteViewsService() {
         intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID),
         WidgetTypography.entries.firstOrNull { it.name == intent.getStringExtra(WIDGET_SIZE) } ?: WidgetTypography.REGULAR)
     internal class Factory(val context: Context, val widgetId: Int, private val size: WidgetTypography = WidgetTypography.REGULAR) : RemoteViewsFactory {
-        data class Row(val paperId: String, val paperTitle: String, val id: String, val text: String, val done: Boolean)
+        data class Row(val paperId: String, val paperTitle: String, val id: String, val text: String)
         private var rows = listOf<Row>()
         private var palette = WidgetPalette.PAPER
         override fun onCreate() { onDataSetChanged() }
@@ -274,11 +273,12 @@ class PaperTodoWidgetService : RemoteViewsService() {
                 val items = paper.optJSONArray("items") ?: continue
                 for (i in 0 until items.length()) {
                     val item = items.getJSONObject(i)
+                    if (item.optBoolean("done")) continue
                     next.add(Row(paper.getString("id"), if (selection == null) paper.optString("title") else "", item.getString("id"),
-                        item.optString("text"), item.optBoolean("done")))
+                        item.optString("text")))
                 }
             }
-            rows = next.sortedBy { it.done }
+            rows = next
         }
         override fun getViewAt(position: Int): RemoteViews? {
             val row = rows.getOrNull(position) ?: return null
@@ -288,7 +288,7 @@ class PaperTodoWidgetService : RemoteViewsService() {
                 setViewVisibility(R.id.widget_row_title, if (small || row.paperTitle.isEmpty()) View.GONE else View.VISIBLE)
                 setTextViewText(R.id.widget_row_title, row.paperTitle)
                 setTextColor(R.id.widget_row_title, palette.secondary)
-                setTextColor(R.id.widget_row_text, if (row.done) palette.secondary else palette.text)
+                setTextColor(R.id.widget_row_text, palette.text)
                 setTextColor(R.id.widget_row_check, palette.accent)
                 setTextViewTextSize(R.id.widget_row_title, TypedValue.COMPLEX_UNIT_SP, size.captionSp)
                 setTextViewTextSize(R.id.widget_row_text, TypedValue.COMPLEX_UNIT_SP, size.bodySp)
@@ -296,11 +296,10 @@ class PaperTodoWidgetService : RemoteViewsService() {
                 val padding = (size.rowPaddingDp * context.resources.displayMetrics.density + 0.5f).toInt()
                 setViewPadding(R.id.widget_row_content, 0, padding, 0, padding)
                 setTextViewText(R.id.widget_row_text, row.text)
-                setTextViewText(R.id.widget_row_check, if (row.done) "✓" else "○")
-                setInt(R.id.widget_row_text, "setPaintFlags", Paint.ANTI_ALIAS_FLAG or if (row.done) Paint.STRIKE_THRU_TEXT_FLAG else 0)
-                setContentDescription(R.id.widget_row_check, context.getString(if (row.done) R.string.widget_undo else R.string.widget_complete))
+                setTextViewText(R.id.widget_row_check, "○")
+                setContentDescription(R.id.widget_row_check, context.getString(R.string.widget_complete))
                 val target = Intent().putExtra("paperId", row.paperId).putExtra("itemId", row.id)
-                setOnClickFillInIntent(R.id.widget_row_check, Intent(target).putExtra("done", !row.done))
+                setOnClickFillInIntent(R.id.widget_row_check, Intent(target).putExtra("done", true))
                 setOnClickFillInIntent(R.id.widget_row_content, target)
             }
         }
