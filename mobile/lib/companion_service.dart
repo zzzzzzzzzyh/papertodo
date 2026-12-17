@@ -6,9 +6,10 @@ import 'sync_service.dart';
 
 class CompanionService {
   static const channel = MethodChannel('com.papertodo.mobile/companion');
-  static void listen(Future<void> Function(bool manualRefresh)? onActionsChanged) {
+  static void listen(Future<String> Function(bool manualRefresh)? onActionsChanged) {
     if (!Platform.isAndroid) return;
     channel.setMethodCallHandler(onActionsChanged == null ? null : (call) async {
+      if (call.method == 'refreshWidget') return onActionsChanged(true);
       if (call.method == 'actionsChanged') await onActionsChanged(call.arguments == true);
     });
   }

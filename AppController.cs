@@ -351,14 +351,11 @@ public sealed partial class AppController : IDisposable
         }
         else
         {
-            var rescuedPapers = EnsurePapersOnScreen();
-
-            // Closing a paper only hides it for the current session; a fresh app start
-            // restores every non-deleted paper so a paper never feels "lost".
+            var rescuedPapers = EnsurePapersOnScreen(restoreDesktopPositions: true);
             _suppressDirty = true;
             try
             {
-                foreach (var paper in State.Papers.ToList())
+                foreach (var paper in State.Papers.Where(paper => paper.IsVisible).ToList())
                 {
                     ShowPaper(paper);
                 }
@@ -457,6 +454,7 @@ public sealed partial class AppController : IDisposable
         _suppressDirty = true;
         try
         {
+            EnsurePapersOnScreen(restoreDesktopPositions: true);
             foreach (var paper in State.Papers.ToList())
             {
                 if (paper.IsVisible)
@@ -1352,17 +1350,16 @@ public sealed partial class AppController : IDisposable
 
         if (!showAsDeepCapsuleOnly && !window.IsVisible)
         {
-            window.Left = paper.X;
-            window.Top = paper.Y;
             if (paper.IsCollapsed && State.UseCapsuleMode)
             {
+                window.Left = paper.X;
+                window.Top = paper.Y;
                 window.Width = window.DesiredCapsuleWindowWidth;
                 window.Height = PaperLayoutDefaults.CapsuleHeight;
             }
             else
             {
-                window.Width = paper.Width;
-                window.Height = paper.Height;
+                window.ApplyStoredPaperBounds();
             }
             // To prevent a 1-frame DWM cache flash when a window's size changes while hidden,
             // we show it fully transparent first, then restore opacity after layout is complete.
@@ -1869,6 +1866,7 @@ public sealed partial class AppController : IDisposable
             mergedState.SyncTombstones.Any(t => t.Type is "knowledgePaper" or "knowledgeNode")) && !EnsureKnowledgeUpgradeBackup())
             throw new InvalidOperationException(Strings.Get("KnowledgeBackupFailed"));
         _store.CreateSyncBackup(State);
+        var oldLayout = State.Papers.ToDictionary(p => p.Id, p => (p.IsVisible, p.DesktopPosition));
         var activeIds = mergedState.Papers.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
         var knowledgeIds = mergedState.Papers.Where(p => p.Type == PaperTypes.Knowledge)
             .ToDictionary(p => p.Id, p => p.KnowledgeNodes.Select(node => node.Id).ToHashSet(StringComparer.Ordinal));
@@ -1900,8 +1898,18 @@ public sealed partial class AppController : IDisposable
 
         foreach (var paper in State.Papers)
         {
+            var existed = oldLayout.TryGetValue(paper.Id, out var previous);
+            var positionChanged = paper.DesktopPosition != null && (!existed || previous.DesktopPosition != paper.DesktopPosition);
+            if (positionChanged) RestoreDesktopPosition(paper, State.Papers.IndexOf(paper));
             if (_windows.TryGetValue(paper.Id, out var win))
             {
+                if (existed && previous.IsVisible && !paper.IsVisible)
+                    HidePaper(paper);
+                else if (paper.IsVisible && !IsOutlineMode)
+                {
+                    if (existed && !previous.IsVisible) ShowPaper(paper, activate: false);
+                    else if (positionChanged) win.ApplySyncedPosition();
+                }
                 win.SyncUpdateFromPaper(paper);
             }
             else if (paper.IsVisible && State.WindowDisplayMode != WindowDisplayModes.Outline)
@@ -2783,15 +2791,26 @@ public sealed partial class AppController : IDisposable
         return paper.IsVisible && _windows.TryGetValue(paper.Id, out var window) && window.HasVisibleSurface;
     }
 
-    private bool EnsurePapersOnScreen()
+    private bool EnsurePapersOnScreen(bool restoreDesktopPositions = false)
     {
         var changed = false;
         for (var i = 0; i < State.Papers.Count; i++)
         {
-            changed |= RescuePaperIfOffScreen(State.Papers[i], i);
+            var paper = State.Papers[i];
+            changed |= restoreDesktopPositions ? RestoreDesktopPosition(paper, i) : RescuePaperIfOffScreen(paper, i);
         }
 
         return changed;
+    }
+
+    private static bool RestoreDesktopPosition(PaperData paper, int index)
+    {
+        var rescued = RescuePaperIfOffScreen(paper, index);
+        if (paper.DesktopPosition is not { } position || !position.IsValid()) return rescued;
+        var point = position.Resolve(WorkAreaForPaper(paper), paper);
+        var moved = DimensionChanged(paper.X, point.X) || DimensionChanged(paper.Y, point.Y);
+        (paper.X, paper.Y) = (point.X, point.Y);
+        return rescued || moved;
     }
 
     private static bool RescuePaperIfOffScreen(PaperData paper, int offsetIndex)
@@ -2821,6 +2840,19 @@ public sealed partial class AppController : IDisposable
 
         PlacePaperInWorkArea(paper, area, offsetIndex);
         return true;
+    }
+
+    internal static PaperDesktopPosition InitialDesktopPosition(PaperData paper) =>
+        PaperDesktopPosition.Capture(WorkAreaForPaper(paper), paper, 1);
+
+    internal void RecordDesktopPosition(PaperData paper)
+    {
+        var previous = paper.DesktopPosition;
+        var version = SyncChangeTracker.NextDesktopRevision(previous?.UpdatedAt ?? 0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        var position = PaperDesktopPosition.Capture(WorkAreaForPaper(paper), paper, version);
+        if (previous != null && previous.XRatio == position.XRatio && previous.YRatio == position.YRatio) return;
+        paper.DesktopPosition = position;
+        MarkDirty();
     }
 
     private static double ClampPaperDimension(double value, double fallback, double min, double max)

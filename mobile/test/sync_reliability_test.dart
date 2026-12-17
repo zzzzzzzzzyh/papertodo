@@ -15,6 +15,25 @@ class TestPaths extends PathProviderPlatform {
 }
 
 void main() {
+  test('Desktop layout keeps its own revisions through Android sync', () {
+    final local = SyncJson.parse('''{"papers":[{"id":"n","title":"local text","updatedAt":90,
+      "desktopVisibility":{"visible":true,"updatedAt":10},
+      "desktopPosition":{"xRatio":0.5,"yRatio":0.75,"updatedAt":30}}]}''');
+    final remote = SyncJson.parse('''{"papers":[{"id":"n","title":"old text","updatedAt":80,
+      "desktopVisibility":{"visible":false,"updatedAt":20},
+      "desktopPosition":{"xRatio":0.25,"yRatio":0.15,"updatedAt":15}}]}''');
+    final paper = local.papers.single;
+    final merged = DataMergeEngine.merge(local, remote).mergedState;
+    expect(SyncJson.document(merged), SyncJson.document(DataMergeEngine.merge(remote, local).mergedState));
+    SyncJson.apply(local, merged);
+    expect(local.papers.single, same(paper));
+    expect(paper.title, 'local text');
+    expect(paper.isVisible, isTrue);
+    final wire = SyncJson.paper(paper);
+    expect(wire['desktopVisibility'], {'visible': false, 'updatedAt': 20});
+    expect(wire['desktopPosition'], {'xRatio': 0.5, 'yRatio': 0.75, 'updatedAt': 30});
+  });
+
   test('Open and edit switches are independent local settings', () {
     final state = AppState.fromJson({'syncEnabled': true});
     expect(SyncTrigger.values.every(state.allowsSync), isTrue);

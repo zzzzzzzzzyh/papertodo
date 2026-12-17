@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -72,8 +73,11 @@ internal sealed partial class KnowledgePaperView : Grid
         _treeList.ItemTemplate = new DataTemplate { VisualTree = new FrameworkElementFactory(typeof(KnowledgeRowVisual)) };
         _treeList.SelectionChanged += (_, _) =>
         {
-            if (!_refreshing && _treeList.SelectedItem is Row { Node: { } node })
+            if (!_refreshing && _treeList.SelectedItem is Row { Node: { } node } row)
+            {
+                ExpandTreeRow(row);
                 SetSelection(node.Id);
+            }
         };
         _treeList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, e) =>
         {
@@ -178,6 +182,7 @@ internal sealed partial class KnowledgePaperView : Grid
 
     public void RefreshTheme()
     {
+        if (_activeDialog is { } dialog) ApplyDialogTheme(dialog);
         ForegroundOfLists();
         foreach (var box in new[] { _input, _query })
         {
@@ -403,7 +408,7 @@ internal sealed partial class KnowledgePaperView : Grid
         _refreshing = true;
         try
         {
-            _treeList.ItemsSource = rows;
+            _treeList.ItemsSource = new ObservableCollection<Row>(rows);
             _treeList.SelectedItem = rows.FirstOrDefault(r => r.Node?.Id == _state.Selected && r.Node != null);
         }
         finally { _refreshing = false; }
@@ -427,6 +432,23 @@ internal sealed partial class KnowledgePaperView : Grid
             if (_state.Collapsed.Contains(row.Node.Id)) continue;
             foreach (var child in _tree.Children(row.Node.Id).Reverse()) stack.Push((child, row.Depth + 1));
         }
+    }
+
+    private void ExpandTreeRow(Row row)
+    {
+        if (row.Node == null || !_state.Collapsed.Contains(row.Node.Id) ||
+            _treeList.ItemsSource is not ObservableCollection<Row> rows) return;
+        var children = _tree.Children(row.Node.Id);
+        var index = rows.IndexOf(row);
+        if (children.Count == 0 || index < 0) return;
+
+        _state.Collapsed.Remove(row.Node.Id);
+        var added = new List<Row>();
+        AppendRows(added, children, row.Depth + 1);
+        foreach (var child in added) rows.Insert(++index, child);
+        if (_treeList.ItemContainerGenerator.ContainerFromItem(row) is ListBoxItem item)
+            FindRow(item)?.ShowDisclosure(expanded: true);
+        ScheduleViewSave();
     }
 
     private void SetSelection(string? id)
@@ -647,6 +669,7 @@ internal sealed partial class KnowledgePaperView : Grid
                         BeginInlineEdit(owner, node, line, text);
                         return;
                     }
+                    if (Equals(owner._treeList.SelectedItem, row)) owner.ExpandTreeRow(row);
                     owner._drag = (e.GetPosition(owner), node.Id);
                 };
                 text.MouseMove += (_, e) =>
@@ -693,6 +716,14 @@ internal sealed partial class KnowledgePaperView : Grid
                     detail.Children.Add(Button("KnowledgeConflicts", () => owner.ShowConflicts(node)));
                 if (detail.Children.Count > 0) Children.Add(detail);
             }
+        }
+
+        internal void ShowDisclosure(bool expanded)
+        {
+            if (Children.Count == 0 || Children[0] is not DockPanel line ||
+                line.Children.Count == 0 || line.Children[0] is not Button disclosure) return;
+            disclosure.Content = expanded ? "▾" : "▸";
+            AutomationProperties.SetName(disclosure, Strings.Get(expanded ? "KnowledgeCollapse" : "KnowledgeExpand"));
         }
     }
 

@@ -96,17 +96,28 @@ object CompanionCache {
     }
 }
 
-object CompanionBridge {
+internal object CompanionBridge {
     var foreground = false
     private val uiChannels = mutableMapOf<String, MethodChannel>()
     fun notifyActions(manualRefresh: Boolean) {
         for (channel in uiChannels.values) channel.invokeMethod("actionsChanged", manualRefresh)
+    }
+    fun refreshWidget(completed: (RefreshFeedback) -> Unit): Boolean {
+        val channel = uiChannels.values.lastOrNull() ?: return false
+        channel.invokeMethod("refreshWidget", null, object : MethodChannel.Result {
+            override fun success(result: Any?) = completed(RefreshFeedback.fromResult(result))
+            override fun error(code: String, message: String?, details: Any?) = completed(RefreshFeedback.FAILED)
+            override fun notImplemented() = completed(RefreshFeedback.FAILED)
+        })
+        return true
     }
     fun attach(
         context: Context,
         engine: FlutterEngine,
         openWidgetPicker: (() -> Unit)? = null,
         widgetEdit: Boolean = false,
+        widgetRefresh: Boolean = false,
+        refreshCompleted: ((RefreshFeedback) -> Unit)? = null,
         completed: ((Boolean) -> Unit)? = null
     ): () -> Unit {
         val owner = UUID.randomUUID().toString()
@@ -121,6 +132,7 @@ object CompanionBridge {
                     "storageAcquire" -> CompanionStorageGate.acquire(owner, call.arguments as String, result)
                     "storageRelease" -> { CompanionStorageGate.release(owner, call.arguments as String); result.success(null) }
                     "isWidgetEdit" -> result.success(widgetEdit)
+                    "isWidgetRefresh" -> result.success(widgetRefresh)
                     "configureWidgets" -> {
                         if (openWidgetPicker == null) {
                             result.notImplemented()
@@ -139,8 +151,12 @@ object CompanionBridge {
                         result.success(null)
                     }
                     "backgroundComplete" -> {
+                        val report = call.arguments as? Map<*, *>
                         result.success(null)
-                        Handler(Looper.getMainLooper()).post { completed?.invoke(call.arguments == true) }
+                        Handler(Looper.getMainLooper()).post {
+                            refreshCompleted?.invoke(RefreshFeedback.fromResult(report?.get("result")))
+                            completed?.invoke(report?.get("retry") == true || call.arguments == true)
+                        }
                     }
                     else -> result.notImplemented()
                 }

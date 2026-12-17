@@ -237,6 +237,7 @@ class KnowledgeSuggestion {
   final String summary;
   final String? content;
   final String reason;
+  final bool keepParent;
   KnowledgeSuggestion({
     required this.sources,
     required this.parent,
@@ -246,6 +247,7 @@ class KnowledgeSuggestion {
     required this.summary,
     required this.content,
     required this.reason,
+    this.keepParent = false,
   });
 }
 
@@ -254,7 +256,20 @@ class KnowledgeProposal {
   final List<KnowledgeAiSource> sources;
   final List<KnowledgeAiCandidate> candidates;
   final List<KnowledgeSuggestion> suggestions;
-  KnowledgeProposal(this.mode, this.sources, this.candidates, this.suggestions);
+  final KnowledgeAiCandidate? scope;
+  KnowledgeProposal(
+    this.mode,
+    this.sources,
+    this.candidates,
+    this.suggestions, {
+    this.scope,
+  });
+
+  bool keepsParent(KnowledgeSuggestion suggestion) =>
+      suggestion.keepParent ||
+      (scope == null &&
+          suggestion.sources.first.node.placement == 'manual' &&
+          (mode == KnowledgeAiMode.single || mode == KnowledgeAiMode.branch));
 
   bool appliesTo(KnowledgeTree tree) {
     bool same(KnowledgeNode previous, String version) =>
@@ -262,6 +277,13 @@ class KnowledgeProposal {
           final node? => knowledgeSnapshot(node) == version,
           null => false,
         };
+    final branch = scope;
+    if (branch != null &&
+        (!same(branch.node, branch.revision) ||
+            tree.pathLabel(branch.node.id) != branch.path ||
+            tree.branch(branch.node.id).length != sources.length + 1)) {
+      return false;
+    }
     return sources.every((item) => same(item.node, item.revision)) &&
         candidates.every(
           (item) =>
@@ -270,23 +292,28 @@ class KnowledgeProposal {
         );
   }
 
-  void apply(KnowledgeEdit edit) {
+  void apply(KnowledgeEdit edit, {Set<KnowledgeSuggestion>? selected}) {
     final tree = KnowledgeTree(edit.paper);
     if (!appliesTo(tree)) throw StateError('纸片已变化，请重新分析');
     for (final suggestion in suggestions) {
+      if (selected != null && !selected.contains(suggestion)) continue;
       final original = tree.byId[suggestion.sources.first.node.id]!;
-      final preserve =
-          original.placement == 'manual' &&
-          (mode == KnowledgeAiMode.single || mode == KnowledgeAiMode.branch);
-      var target = preserve ? original.parentId : suggestion.parent?.node.id;
+      final preserve = keepsParent(suggestion);
+      var target = preserve
+          ? original.parentId
+          : suggestion.parent?.node.id ?? scope?.node.id;
       if (!preserve) {
-        if (!tree.canMove(original.id, target)) throw StateError('建议位置不可用');
+        final currentTree = KnowledgeTree(edit.paper);
+        if (!currentTree.canMove(original.id, target)) {
+          throw StateError('建议位置不可用');
+        }
         for (final title in suggestion.newPath) {
           final existing = edit.paper.knowledgeNodes
               .where(
                 (node) =>
                     node.parentId == target &&
                     node.placement != 'pending' &&
+                    currentTree.canMove(original.id, node.id) &&
                     normalizeKnowledge(node.title) == normalizeKnowledge(title),
               )
               .firstOrNull;
@@ -307,7 +334,10 @@ class KnowledgeProposal {
           original.content,
           suggestion.summary,
         );
-        if (!preserve) edit.move(original, target);
+        if (!preserve &&
+            (original.parentId != target || original.placement == 'pending')) {
+          edit.move(original, target);
+        }
       }
     }
   }
@@ -338,8 +368,9 @@ class KnowledgeAi {
     String key,
     KnowledgeAiMode mode,
     List<KnowledgeNode> nodes,
-    List<KnowledgeMatch> matches,
-  ) async {
+    List<KnowledgeMatch> matches, {
+    KnowledgeAiCandidate? scope,
+  }) async {
     if (!settings.canRequest) throw StateError('请先测试并启用 AI 整理');
     if (nodes.isEmpty ||
         nodes.length > 60 ||
@@ -361,11 +392,14 @@ class KnowledgeAi {
           match.path,
         ),
     ];
+    final aliases = {for (final source in sources) source.node.id: source.ref};
     final batches = <List<KnowledgeAiSource>>[];
     var used = 0;
     for (final source in sources) {
       final cost = sourceLength(source.node);
-      if (batches.isEmpty || used + cost > maxBatchChars) {
+      if (batches.isEmpty ||
+          used + cost > maxBatchChars ||
+          (mode == KnowledgeAiMode.branch && batches.last.length == 24)) {
         batches.add([]);
         used = 0;
       }
@@ -376,10 +410,18 @@ class KnowledgeAi {
     for (final batch in batches) {
       final payload = {
         'mode': mode.name,
+        if (scope != null) 'scope': _take(scope.path, 220),
         'sources': [
           for (final source in batch)
             {
               'id': source.ref,
+              if (scope != null)
+                'currentParent':
+                    batch.any((item) => item.node.id == source.node.parentId)
+                    ? aliases[source.node.parentId]
+                    : source.node.parentId == scope.node.id
+                    ? 'root'
+                    : 'keep',
               'text': source.node.content.isEmpty
                   ? source.node.title
                   : source.node.content,
@@ -398,9 +440,11 @@ class KnowledgeAi {
         {'role': 'system', 'content': _instructions},
         {'role': 'user', 'content': jsonEncode(payload)},
       ]);
-      results.addAll(_validate(response, mode, batch, candidates));
+      results.addAll(
+        _validate(response, mode, batch, candidates, scoped: scope != null),
+      );
     }
-    return KnowledgeProposal(mode, sources, candidates, results);
+    return KnowledgeProposal(mode, sources, candidates, results, scope: scope);
   }
 
   Future<Object?> _request(
@@ -480,12 +524,15 @@ class KnowledgeAi {
     dynamic response,
     KnowledgeAiMode mode,
     List<KnowledgeAiSource> sources,
-    List<KnowledgeAiCandidate> candidates,
-  ) {
+    List<KnowledgeAiCandidate> candidates, {
+    required bool scoped,
+  }) {
     const invalid = FormatException('建议包含无效内容或引用');
     if (response is! Map) throw invalid;
     final rows = response['suggestions'];
-    if (rows is! List || rows.isEmpty || rows.length > 24) throw invalid;
+    if (rows is! List || (!scoped && rows.isEmpty) || rows.length > 24) {
+      throw invalid;
+    }
     final sourceByRef = {for (final source in sources) source.ref: source};
     final candidatesByRef = {
       for (final option in candidates) option.ref: option,
@@ -519,7 +566,8 @@ class KnowledgeAi {
         throw invalid;
       }
       if (raw['parent'] == null) throw invalid;
-      final parent = raw['parent'] == 'root'
+      final keepParent = scoped && raw['parent'] == 'keep';
+      final parent = raw['parent'] == 'root' || keepParent
           ? null
           : candidatesByRef[raw['parent']] ?? (throw invalid);
       if (origins.any((source) => source.node.id == parent?.node.id)) {
@@ -534,6 +582,7 @@ class KnowledgeAi {
         throw invalid;
       }
       final path = [for (final segment in branch) text(segment, 80).trim()];
+      if (keepParent && path.isNotEmpty) throw invalid;
       if (path.map(normalizeKnowledge).toSet().length != path.length ||
           path.any((part) => part.contains('›'))) {
         throw invalid;
@@ -565,6 +614,7 @@ class KnowledgeAi {
           summary: text(raw['summary'], 1200, empty: true),
           content: content,
           reason: text(raw['reason'], 360, empty: true),
+          keepParent: keepParent,
           related: [
             for (final ref in related) candidatesByRef[ref] ?? (throw invalid),
           ],
@@ -586,6 +636,7 @@ Use only information explicitly in the sources. Reply with JSON only:
 parent must be root or a provided candidate id. newPath contains optional proposed branch titles under parent.
 related contains only provided candidate ids. Use the language of the source. Never invent details.
 For branch or single, return at most one suggestion for each source.
+When scope is provided, root means the selected branch. Use parent "keep" and an empty newPath for text-only changes that keep the existing location. currentParent describes the existing hierarchy. Consider every source and omit unchanged entries (an empty suggestions array is allowed in scope).
 For split, return two or more suggestions with content, each a different exact substring of the source.
 For merge, return one suggestion with source as an ordered list of all source ids and content as their original texts joined by two newlines.
 ''';

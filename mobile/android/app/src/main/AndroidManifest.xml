@@ -36,6 +36,9 @@
         <activity android:name=".WidgetPaperPicker" android:exported="false"
             android:taskAffinity="" android:excludeFromRecents="true"
             android:theme="@android:style/Theme.DeviceDefault.Dialog" />
+        <activity android:name=".WidgetRowAction" android:exported="false"
+            android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay" />
         <service android:name=".CompanionSyncJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
         <service android:name=".PaperTodoWidgetService" android:permission="android.permission.BIND_REMOTEVIEWS" android:exported="false" />
         <receiver android:name=".PaperTodoWidget" android:label="@string/widget_label" android:exported="false">

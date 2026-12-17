@@ -85,9 +85,10 @@ class KnowledgeTree {
     return result.reversed.toList();
   }
 
-  String pathLabel(String nodeId) => [
+  String pathLabel(String nodeId, {bool includeNode = true}) => [
     paper.title,
-    ...path(nodeId).map((node) => node.title),
+    for (final node in path(nodeId))
+      if (includeNode || node.id != nodeId) node.title,
   ].where((title) => title.isNotEmpty).join(' › ');
 
   bool isPendingBranch(String nodeId) {

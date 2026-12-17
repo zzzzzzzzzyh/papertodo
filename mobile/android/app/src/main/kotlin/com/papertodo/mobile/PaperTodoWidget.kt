@@ -1,5 +1,6 @@
 package com.papertodo.mobile
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -114,16 +115,18 @@ class PaperTodoWidget : AppWidgetProvider() {
             card == null -> context.getString(R.string.widget_missing_hint)
             else -> context.getString(R.string.widget_no_items)
         })
-        showFeedback(views, id in refreshing)
+        showFeedback(context, views, refreshFeedback[id])
         views.setOnClickPendingIntent(R.id.widget_title, open)
         views.setOnClickPendingIntent(R.id.widget_empty, if (selection != null && card == null) choose else open)
         val refresh = PendingIntent.getBroadcast(context, id,
             Intent(context, PaperTodoWidget::class.java).setAction(REFRESH).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         views.setOnClickPendingIntent(R.id.widget_refresh, refresh)
-        val toggle = PendingIntent.getBroadcast(context, id, Intent(context, PaperTodoWidget::class.java).setAction(TOGGLE),
+        val rowAction = PendingIntent.getActivity(context, id, Intent(context, WidgetRowAction::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            .putExtra(MainActivity.OPEN_WIDGET_ID, id),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
-        views.setPendingIntentTemplate(R.id.widget_list, toggle)
+        views.setPendingIntentTemplate(R.id.widget_list, rowAction)
         return views
     }
 
@@ -133,41 +136,47 @@ class PaperTodoWidget : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action == TOGGLE) {
-            val paper = intent.getStringExtra("paperId") ?: return
-            val item = intent.getStringExtra("itemId") ?: return
-            try {
-                CompanionCache.setDone(context, paper, item, intent.getBooleanExtra("done", true))
-                refresh(context)
-                CompanionNotifications.refresh(context)
-                CompanionSyncJob.scheduleNow(context, manualRefresh = false)
-            } catch (error: Exception) {
-                android.util.Log.e("PaperTodoWidget", "Widget action was not committed", error)
-            }
-        } else if (intent.action == REFRESH) {
+        if (intent.action == REFRESH) {
             val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-            if (id == AppWidgetManager.INVALID_APPWIDGET_ID) return
-            val manager = AppWidgetManager.getInstance(context)
-            if (!refreshing.add(id)) return
-            val pending = goAsync()
-            // This is a tap acknowledgement, independent of network completion.
-            fun redraw() = onUpdate(context, manager, intArrayOf(id))
+            if (id == AppWidgetManager.INVALID_APPWIDGET_ID || activeRefresh != null) return
+            val request = java.util.UUID.randomUUID().toString()
+            activeRefresh = request
+            refreshRequests[id] = request
+            refreshFeedback[id] = RefreshFeedback.RUNNING
+            refresh(context, intArrayOf(id))
+            CompanionSyncJob.requestWidgetRefresh(context, id, request)
             Handler(Looper.getMainLooper()).postDelayed({
-                refreshing.remove(id)
-                try { redraw() } finally { pending?.finish() }
-            }, 1200)
-            redraw()
-            manager.notifyAppWidgetViewDataChanged(id, R.id.widget_list)
-            CompanionSyncJob.scheduleNow(context, manualRefresh = true)
+                if (activeRefresh == request) finishRefresh(context, id, request, RefreshFeedback.FAILED)
+            }, 120_000)
         }
     }
     companion object {
-        private val refreshing = mutableSetOf<Int>()
-        private fun showFeedback(views: RemoteViews, busy: Boolean) {
+        private var activeRefresh: String? = null
+        private val refreshRequests = mutableMapOf<Int, String>()
+        private val refreshFeedback = mutableMapOf<Int, RefreshFeedback>()
+        private fun showFeedback(context: Context, views: RemoteViews, feedback: RefreshFeedback?) {
+            val busy = feedback == RefreshFeedback.RUNNING
             views.setViewVisibility(R.id.widget_refresh, if (busy) View.GONE else View.VISIBLE)
             views.setViewVisibility(R.id.widget_progress, if (busy) View.VISIBLE else View.GONE)
+            views.setTextViewText(R.id.widget_refresh, feedback?.symbol ?: "↻")
+            views.setContentDescription(R.id.widget_refresh, context.getString(feedback?.label ?: R.string.widget_refresh))
+            if (feedback != null && !busy) views.setTextViewText(R.id.widget_title, context.getString(feedback.label))
         }
-        private const val TOGGLE = "com.papertodo.mobile.WIDGET_SET_DONE"
+        internal fun finishRefresh(context: Context, id: Int, request: String, result: RefreshFeedback) {
+            if (activeRefresh != null && activeRefresh != request) return
+            if (id in refreshRequests &&
+                (refreshRequests[id] != request || refreshFeedback[id] != RefreshFeedback.RUNNING)) return
+            refreshRequests[id] = request
+            activeRefresh = null
+            refreshFeedback[id] = result
+            refresh(context, intArrayOf(id))
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (refreshRequests[id] == request && refreshFeedback[id] == result) {
+                    refreshFeedback.remove(id)
+                    refresh(context, intArrayOf(id))
+                }
+            }, 2600)
+        }
         private const val REFRESH = "com.papertodo.mobile.WIDGET_REFRESH"
         fun refresh(context: Context, widgets: IntArray? = null) {
             val manager = AppWidgetManager.getInstance(context)
@@ -175,6 +184,52 @@ class PaperTodoWidget : AppWidgetProvider() {
             if (ids.isEmpty()) return
             PaperTodoWidget().onUpdate(context, manager, ids)
             manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
+        }
+    }
+}
+
+internal enum class RefreshFeedback(val symbol: String, val label: Int) {
+    RUNNING("↻", R.string.widget_refresh_requested),
+    LOCAL("✓", R.string.widget_refreshed),
+    SYNCED("✓", R.string.widget_synced),
+    SYNC_FAILED("!", R.string.widget_sync_failed),
+    FAILED("!", R.string.widget_refresh_failed);
+
+    companion object {
+        fun fromResult(value: Any?) = when (value) {
+            "local" -> LOCAL
+            "synced" -> SYNCED
+            "syncFailed" -> SYNC_FAILED
+            else -> FAILED
+        }
+    }
+}
+
+class WidgetRowAction : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        try {
+            val id = intent.getIntExtra(MainActivity.OPEN_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+            val paper = intent.getStringExtra("paperId") ?: return
+            val item = intent.getStringExtra("itemId") ?: return
+            if (id !in AppWidgetManager.getInstance(this)
+                    .getAppWidgetIds(ComponentName(this, PaperTodoWidget::class.java))) return
+            if (intent.hasExtra("done")) {
+                CompanionCache.setDone(this, paper, item, intent.getBooleanExtra("done", true))
+                PaperTodoWidget.refresh(this)
+                CompanionNotifications.refresh(this)
+                CompanionSyncJob.scheduleWidgetEdit(this)
+            } else {
+                startActivity(Intent.makeMainActivity(ComponentName(this, MainActivity::class.java))
+                    .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(MainActivity.OPEN_WIDGET_ID, id)
+                    .putExtra(MainActivity.OPEN_WIDGET_PAPER, paper)
+                    .putExtra(MainActivity.OPEN_WIDGET_ITEM, item))
+            }
+        } catch (error: Exception) {
+            android.util.Log.e("PaperTodoWidget", "Widget action failed", error)
+        } finally {
+            finish()
         }
     }
 }
@@ -244,7 +299,9 @@ class PaperTodoWidgetService : RemoteViewsService() {
                 setTextViewText(R.id.widget_row_check, if (row.done) "✓" else "○")
                 setInt(R.id.widget_row_text, "setPaintFlags", Paint.ANTI_ALIAS_FLAG or if (row.done) Paint.STRIKE_THRU_TEXT_FLAG else 0)
                 setContentDescription(R.id.widget_row_check, context.getString(if (row.done) R.string.widget_undo else R.string.widget_complete))
-                setOnClickFillInIntent(R.id.widget_row, Intent().putExtra("paperId", row.paperId).putExtra("itemId", row.id).putExtra("done", !row.done))
+                val target = Intent().putExtra("paperId", row.paperId).putExtra("itemId", row.id)
+                setOnClickFillInIntent(R.id.widget_row_check, Intent(target).putExtra("done", !row.done))
+                setOnClickFillInIntent(R.id.widget_row_content, target)
             }
         }
         override fun getCount() = rows.size

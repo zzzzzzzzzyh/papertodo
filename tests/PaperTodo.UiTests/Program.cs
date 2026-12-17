@@ -138,13 +138,34 @@ internal static class Program
             Check(scopeSelected, "AI organization opens an expanded tree with the current branch and descendants");
             viewType.GetMethod("ShowSettings", Private)!.Invoke(knowledgeView, null);
             var settingsWindow = app.Windows.OfType<Window>().Single(w => w.Title == Strings.Get("KnowledgeSettings"));
+            var originalTheme = controller.State.Theme;
             try
             {
+                foreach (var mode in new[] { "light", "dark" })
+                {
+                    controller.State.Theme = mode;
+                    Theme.Invalidate();
+                    viewType.GetMethod("RefreshTheme")!.Invoke(knowledgeView, null);
+                    Pump();
+                    var provider = FindControl<ComboBox>(settingsWindow)!;
+                    provider.ApplyTemplate();
+                    var selectedProvider = (ComboBoxItem)provider.SelectedItem;
+                    Check(Equals(settingsWindow.Background, Theme.PaperBrush) &&
+                        Equals(provider.Foreground, Theme.TextBrush) && Equals(provider.Background, Theme.PaperBrush) &&
+                        Equals(selectedProvider.Foreground, Theme.TextBrush),
+                        $"knowledge provider text and dropdown palette follow the {mode} theme");
+                }
                 Check(!knowledgeWindow.IsEnabled && settingsWindow.IsEnabled, "knowledge settings only disable the paper owner");
                 typeof(PaperWindow).GetMethod("ActivateFromDeepCapsuleSlot", Private)!.Invoke(knowledgeWindow, null);
                 Check(settingsWindow.Topmost && !knowledge.IsCollapsed, "the deep capsule brings open settings forward without collapsing the paper");
             }
-            finally { settingsWindow.Close(); }
+            finally
+            {
+                settingsWindow.Close();
+                controller.State.Theme = originalTheme;
+                Theme.Invalidate();
+                viewType.GetMethod("RefreshTheme")!.Invoke(knowledgeView, null);
+            }
             Pump();
             Check(knowledgeWindow.IsEnabled, "closing knowledge settings restores interaction with the paper");
 
@@ -313,6 +334,21 @@ internal static class Program
             undoStack.Redo();
             outline.Close();
             controller.State.WindowDisplayMode = WindowDisplayModes.Cards;
+            controller.ShowPaper(todo, activate: false);
+            Pump();
+            var desktopIncoming = new AppState { Papers = [
+                new() { Id = todo.Id, DesktopVisibility = new(false, 100), DesktopPosition = new(0.8, 0.7, 100) }
+            ] };
+            desktopIncoming.Papers[0].UpdatedAt = 0;
+            controller.ApplySyncMergeResult(DataMergeEngine.Merge(controller.State, desktopIncoming).MergedState);
+            Pump();
+            Check(!todoWindow.IsVisible && !todo.IsVisible, "cloud layout hides the existing paper window");
+            var hiddenPosition = new Point(todo.X, todo.Y);
+            desktopIncoming.Papers[0].DesktopVisibility = new(true, 101);
+            controller.ApplySyncMergeResult(DataMergeEngine.Merge(controller.State, desktopIncoming).MergedState);
+            Pump();
+            Check(todoWindow.IsVisible && Math.Abs(todoWindow.Left - hiddenPosition.X) < 1 && Math.Abs(todoWindow.Top - hiddenPosition.Y) < 1,
+                "cloud layout reopens the same paper window at the resolved position");
             noteWindow.CloseForReal(); todoWindow.CloseForReal(); knowledgeWindow.CloseForReal();
             Pump();
             var fixture = new AppState { Papers = new() { note, todo }, SyncS3SecretKey = "test-secret-must-not-leak" };

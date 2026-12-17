@@ -5,6 +5,7 @@ namespace PaperTodo;
 /// <summary>Track all content mutations at save, including undo, titles and columns.</summary>
 public sealed class SyncChangeTracker
 {
+    private Dictionary<string, (bool Visible, PaperDesktopPosition? Position)> _desktop = new(StringComparer.Ordinal);
     private Dictionary<string, (string Content, long Time, string? Parent)> _baseline = new(StringComparer.Ordinal);
     private static string Fingerprint(JsonObject json)
     {
@@ -40,6 +41,7 @@ public sealed class SyncChangeTracker
     {
         _baseline = Snapshot(state);
         _paperOrder = state.Papers.ToDictionary(p => p.Id, p => p.PaperOrder, StringComparer.Ordinal);
+        _desktop = state.Papers.ToDictionary(p => p.Id, p => (p.IsVisible, p.DesktopPosition), StringComparer.Ordinal);
         _knowledge = KnowledgeState(state);
     }
     private static Dictionary<string, (string Content, long Time, string? Parent)> Snapshot(AppState state)
@@ -105,6 +107,16 @@ public sealed class SyncChangeTracker
         }
         foreach (var paper in state.Papers)
         {
+            if (_desktop.TryGetValue(paper.Id, out var layout))
+            {
+                if (layout.Visible != paper.IsVisible)
+                {
+                    var version = NextDesktopRevision(paper.DesktopVisibility?.UpdatedAt ?? 0, now);
+                    paper.DesktopVisibility = new(paper.IsVisible, version);
+                    changed = true;
+                }
+                changed |= paper.DesktopPosition != layout.Position;
+            }
             var key = (paper.Type == PaperTypes.Knowledge ? "knowledgePaper:" : "paper:") + paper.Id;
             if (_baseline.TryGetValue(key, out var old) && old.Content != snapshot[key].Content)
                 paper.UpdatedAt = Math.Max(now, Math.Max(paper.UpdatedAt, old.Time) + 1);
@@ -125,4 +137,7 @@ public sealed class SyncChangeTracker
         Capture(state);
         return changed;
     }
+
+    internal static long NextDesktopRevision(long previous, long now) =>
+        Math.Max(now, previous == long.MaxValue ? previous : previous + 1);
 }

@@ -15,6 +15,8 @@ class MainActivity : FlutterActivity() {
     companion object {
         internal const val OPEN_WIDGET_ID = "openWidgetId"
         internal const val ADD_WIDGET_TODO = "addWidgetTodo"
+        internal const val OPEN_WIDGET_PAPER = "openWidgetPaper"
+        internal const val OPEN_WIDGET_ITEM = "openWidgetItem"
     }
 
     private var widgetNavigation: MethodChannel? = null
@@ -98,12 +100,19 @@ class MainActivity : FlutterActivity() {
         val launch = intent ?: return null
         val id = launch.getIntExtra(OPEN_WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         val add = launch.getBooleanExtra(ADD_WIDGET_TODO, false)
+        val paper = launch.getStringExtra(OPEN_WIDGET_PAPER)
+        val item = launch.getStringExtra(OPEN_WIDGET_ITEM)
         launch.removeExtra(OPEN_WIDGET_ID)
         launch.removeExtra(ADD_WIDGET_TODO)
+        launch.removeExtra(OPEN_WIDGET_PAPER)
+        launch.removeExtra(OPEN_WIDGET_ITEM)
         if (id == AppWidgetManager.INVALID_APPWIDGET_ID) return null
         val widgets = AppWidgetManager.getInstance(this)
             .getAppWidgetIds(ComponentName(this, PaperTodoWidget::class.java))
-        return if (id in widgets) mapOf("paperId" to WidgetPaperPicker.selected(this, id), "add" to add) else null
+        return if (id in widgets) mapOf(
+            "paperId" to (paper ?: WidgetPaperPicker.selected(this, id)),
+            "itemId" to item, "add" to add,
+        ) else null
     }
 
     override fun onStart() { super.onStart(); CompanionBridge.foreground = true; knowledgeBridge?.setForeground(true) }

@@ -387,6 +387,34 @@ public static class PaperOrdering
     }
 }
 
+public sealed record PaperDesktopVisibility(bool Visible, long UpdatedAt);
+public sealed record PaperDesktopPosition(double XRatio, double YRatio, long UpdatedAt)
+{
+    public bool IsValid() => UpdatedAt > 0 && XRatio is >= 0 and <= 1 && YRatio is >= 0 and <= 1;
+
+    public static PaperDesktopPosition Capture(System.Windows.Rect workArea, PaperData paper, long revision)
+    {
+        var travel = Travel(workArea, paper);
+        static double Ratio(double offset, double range) =>
+            range > 0 && double.IsFinite(offset) ? Math.Round(Math.Clamp(offset / range, 0, 1), 6) : 0;
+        return new(Ratio(paper.X - travel.Left, travel.Width), Ratio(paper.Y - travel.Top, travel.Height), revision);
+    }
+
+    public System.Windows.Point Resolve(System.Windows.Rect workArea, PaperData paper)
+    {
+        var travel = Travel(workArea, paper);
+        return new(travel.Left + travel.Width * XRatio, travel.Top + travel.Height * YRatio);
+    }
+
+    private static System.Windows.Rect Travel(System.Windows.Rect area, PaperData paper)
+    {
+        const double margin = 8;
+        return new(area.Left + margin, area.Top + margin,
+            Math.Max(0, area.Width - paper.Width - 2 * margin),
+            Math.Max(0, area.Height - paper.Height - 2 * margin));
+    }
+}
+
 public sealed class PaperData
 {
     [JsonExtensionData]
@@ -398,6 +426,10 @@ public sealed class PaperData
     public long? PaperOrder { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public long PaperOrderUpdatedAt { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PaperDesktopVisibility? DesktopVisibility { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PaperDesktopPosition? DesktopPosition { get; set; }
     public string Type { get; set; } = PaperTypes.Todo;
     public string Title { get; set; } = "";
 

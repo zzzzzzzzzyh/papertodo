@@ -27,6 +27,9 @@
     <string name="widget_missing_hint">点此重新选择纸片</string>
     <string name="widget_no_items">此纸片暂无待办</string>
     <string name="widget_add_first">请先在系统桌面添加 PaperTodo 待办组件</string>
-    <string name="widget_retry">未能安排刷新，请稍后重试</string>
-    <string name="widget_refresh_requested">已请求刷新</string>
+    <string name="widget_refresh_requested">正在刷新</string>
+    <string name="widget_refreshed">已刷新</string>
+    <string name="widget_synced">已同步</string>
+    <string name="widget_refresh_failed">刷新失败</string>
+    <string name="widget_sync_failed">同步失败</string>
 </resources>

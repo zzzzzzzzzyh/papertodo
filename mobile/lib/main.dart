@@ -201,6 +201,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
       final target = await _widgetNavigation.invokeMapMethod<String, dynamic>('takePaper');
       if (!mounted || target == null) return;
       final id = target['paperId'];
+      final itemId = target['itemId'];
       final add = target['add'] == true;
       final paper = _state.papers.where((p) => p.id == id && !p.isDeleted).firstOrNull;
       if (paper == null && !add) return;
@@ -208,6 +209,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
       Navigator.of(context).popUntil((route) => route.isFirst);
       if (paper != null) _openWidgetPaperDetail(paper);
       if (add) unawaited(_showAddTodoDialog(paper));
+      if (paper != null && itemId is String) {
+        final item = paper.items.where((item) => item.id == itemId && !item.isDeleted).firstOrNull;
+        if (item != null) _editColumnDialog(paper, item, 1, autofocus: false);
+      }
     } on MissingPluginException {
       // The widget entry point is Android-only.
     } on PlatformException {
@@ -238,21 +243,26 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     }
   }
 
-  Future<void> _consumeWidgetActions(bool manualRefresh) async {
-    if (_isLoading || _loadError != null) return;
+  Future<String> _consumeWidgetActions(bool manualRefresh) async {
+    if (_isLoading || _loadError != null) return 'failed';
     try {
       await CompanionService.applyPendingActions(_state);
-      if (!mounted) return;
+      if (!mounted) return 'failed';
       setState(() {});
       await CompanionService.update(_state);
-      if (!mounted) return;
+      if (!mounted) return 'failed';
       if (manualRefresh) {
-        await _doSync(SyncTrigger.manual);
+        if (!_state.allowsSync(SyncTrigger.manual)) return 'local';
+        final result = await _doSync(SyncTrigger.manual, joinRunning: true);
+        await CompanionService.update(_state);
+        return result?.success == true ? 'synced' : 'syncFailed';
       } else {
         _scheduleEditSync();
       }
+      return 'local';
     } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString())));
+      return 'failed';
     }
   }
 
@@ -300,14 +310,15 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     });
   }
 
-  Future<void> _doSync(SyncTrigger trigger, {bool silent = true}) async {
+  Future<SyncTestResult?> _doSync(SyncTrigger trigger, {bool silent = true, bool joinRunning = false}) async {
     if (!_state.allowsSync(trigger)) {
       if (!silent) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('未开启同步')));
-      return;
+      return null;
     }
     if (_isSyncing) {
+      if (joinRunning) return SyncManager.sync(_state);
       _pendingSync.add(trigger);
-      return;
+      return null;
     }
     _followUpSyncTimer?.cancel();
     _pendingSync.clear();
@@ -336,6 +347,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
         });
       }
     }
+    return res;
   }
 
   void _sweepKnowledgeCache() {
@@ -1751,7 +1763,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     _saveAndNotify();
   }
 
-  void _editColumnDialog(PaperData paper, PaperItem item, int colNumber, {bool isNewColumn = false}) {
+  void _editColumnDialog(PaperData paper, PaperItem item, int colNumber, {bool isNewColumn = false, bool autofocus = true}) {
     final livePaper = _state.papers.where((p) => p.id == paper.id).firstOrNull;
     final liveItem = livePaper?.items.where((i) => i.id == item.id).firstOrNull;
     if (livePaper == null || liveItem == null) return;
@@ -1776,7 +1788,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
         content: TextFormField(
           initialValue: initialText,
           onChanged: (text) => draft = text,
-          autofocus: true,
+          autofocus: autofocus,
+          maxLines: autofocus ? 1 : 6,
           decoration: InputDecoration(
             labelText: colNumber == 1 ? '待办主内容' : '第 $colNumber 列扩展内容',
             hintText: '例如负责人、备注、标签等',

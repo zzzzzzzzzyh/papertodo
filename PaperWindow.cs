@@ -1185,7 +1185,14 @@ public sealed partial class PaperWindow : Window
 
             if (e.ChangedButton == MouseButton.Left && e.ClickCount == 1)
             {
+                var start = new Point(Left, Top);
                 try { DragMove(); } catch { }
+                if (!SuppressGeometrySave && !UsesNonPaperGeometry && !_paper.IsCollapsed &&
+                    (Math.Round(Left) != Math.Round(start.X) || Math.Round(Top) != Math.Round(start.Y)))
+                {
+                    SaveGeometryIfAllowed();
+                    _controller.RecordDesktopPosition(_paper);
+                }
             }
         };
 
@@ -1994,6 +2001,24 @@ public sealed partial class PaperWindow : Window
             _paperChrome.ContextMenu = BuildPaperContextMenu();
         }
         UpdateCardSizeResponsiveLayout();
+    }
+
+    internal void ApplyStoredPaperBounds()
+    {
+        MoveWindowWithoutGeometrySave(() =>
+        {
+            Left = _paper.X;
+            Top = _paper.Y;
+            Width = _paper.Width;
+            Height = _paper.Height;
+        });
+    }
+
+    public void ApplySyncedPosition()
+    {
+        if (_paper.IsCollapsed || !IsVisible) return;
+        CancelWindowFlight();
+        ApplyStoredPaperBounds();
     }
 
     public void SyncUpdateFromPaper(PaperData remotePaper)

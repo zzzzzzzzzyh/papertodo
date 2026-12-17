@@ -2107,7 +2107,7 @@ public sealed partial class AppController
         return style;
     }
 
-    private Style BuildSettingsComboBoxStyle()
+    internal Style BuildSettingsComboBoxStyle()
     {
         var style = new Style(typeof(ComboBox));
         style.Setters.Add(new Setter(Control.ForegroundProperty, TrayTextBrush));
@@ -2138,6 +2138,7 @@ public sealed partial class AppController
         selected.SetValue(ContentPresenter.ContentProperty, new TemplateBindingExtension(ComboBox.SelectionBoxItemProperty));
         selected.SetValue(ContentPresenter.ContentTemplateProperty, new TemplateBindingExtension(ComboBox.SelectionBoxItemTemplateProperty));
         selected.SetValue(ContentPresenter.ContentStringFormatProperty, new TemplateBindingExtension(ComboBox.SelectionBoxItemStringFormatProperty));
+        selected.SetValue(System.Windows.Documents.TextElement.ForegroundProperty, new TemplateBindingExtension(Control.ForegroundProperty));
         selected.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         selected.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
         selected.SetValue(UIElement.IsHitTestVisibleProperty, false);
@@ -2243,7 +2244,7 @@ public sealed partial class AppController
         return style;
     }
 
-    private Style BuildSettingsComboBoxItemStyle()
+    internal Style BuildSettingsComboBoxItemStyle()
     {
         var style = new Style(typeof(ComboBoxItem));
         style.Setters.Add(new Setter(Control.ForegroundProperty, TrayTextBrush));

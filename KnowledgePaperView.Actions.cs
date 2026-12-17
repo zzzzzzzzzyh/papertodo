@@ -343,8 +343,7 @@ internal sealed partial class KnowledgePaperView
         var count = branch.Length;
         var fields = new StackPanel();
         fields.Children.Add(Label(Strings.Format("KnowledgeDeleteCount", count)));
-        var keep = new CheckBox { Content = Strings.Get("KnowledgePromote"), Margin = new Thickness(3) };
-        if (count > 1) fields.Children.Add(keep);
+        var keep = count > 1 ? Check(fields, "KnowledgePromote", false) : null;
         var versions = branch.Select(KnowledgeHistory.Copy).ToArray();
         ShowDialog("KnowledgeDelete", fields, "KnowledgeDelete", () =>
         {
@@ -358,7 +357,7 @@ internal sealed partial class KnowledgePaperView
             }
             return Commit(() =>
             {
-                if (keep.IsChecked != true)
+                if (keep?.IsChecked != true)
                 {
                     var ids = branch.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
                     _paper.KnowledgeNodes.RemoveAll(item => ids.Contains(item.Id));
@@ -540,12 +539,72 @@ internal sealed partial class KnowledgePaperView
         shell.Children.Add(feedback);
         shell.Children.Add(new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             MaxHeight = Math.Min(590, SystemParameters.WorkArea.Height * 0.71) });
-        return new Window
+        var window = new Window
         {
             Title = Strings.Get(title), Owner = Window.GetWindow(this), Width = title == "KnowledgePreview" ? 620 : 475, MaxWidth = SystemParameters.WorkArea.Width,
             SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
-            Background = Theme.PaperBrush, Foreground = Theme.TextBrush, FontFamily = AppTypography.UiFontFamily, Content = shell,
+            FontFamily = AppTypography.UiFontFamily, Content = shell,
             Tag = feedback
         };
+        ApplyDialogTheme(window);
+        return window;
+    }
+
+    private void ApplyDialogTheme(Window window)
+    {
+        const string weakTextKey = "KnowledgeDialogWeakText";
+        var oldWeakText = window.Resources[weakTextKey] ?? Theme.WeakTextBrush;
+        window.Background = Theme.PaperBrush;
+        window.Foreground = Theme.TextBrush;
+        window.Resources[weakTextKey] = Theme.WeakTextBrush;
+        window.Resources[SystemColors.WindowBrushKey] = Theme.SurfaceBrush;
+        window.Resources[SystemColors.ControlBrushKey] = Theme.SurfaceBrush;
+        window.Resources[SystemColors.WindowTextBrushKey] = Theme.TextBrush;
+        window.Resources[SystemColors.ControlTextBrushKey] = Theme.TextBrush;
+
+        void Apply(DependencyObject node)
+        {
+            switch (node)
+            {
+                case ComboBox combo:
+                    combo.Style = _controller.BuildSettingsComboBoxStyle();
+                    combo.ItemContainerStyle = _controller.BuildSettingsComboBoxItemStyle();
+                    break;
+                case TextBox textBox:
+                    textBox.Background = Theme.SurfaceBrush;
+                    textBox.BorderBrush = Theme.PaperBorderBrush;
+                    textBox.CaretBrush = Theme.TextBrush;
+                    break;
+                case PasswordBox password:
+                    password.Background = Theme.SurfaceBrush;
+                    password.BorderBrush = Theme.PaperBorderBrush;
+                    password.CaretBrush = Theme.TextBrush;
+                    break;
+                case ListBox:
+                case TreeView:
+                    ((Control)node).Background = Theme.SurfaceBrush;
+                    var resources = ((FrameworkElement)node).Resources;
+                    resources[SystemColors.HighlightBrushKey] = Theme.SelectionBrush;
+                    resources[SystemColors.HighlightTextBrushKey] = Theme.TextBrush;
+                    resources[SystemColors.InactiveSelectionHighlightBrushKey] = Theme.SelectionBrush;
+                    resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = Theme.TextBrush;
+                    break;
+                case TextBlock text:
+                    text.Foreground = ReferenceEquals(text.Foreground, oldWeakText) ? Theme.WeakTextBrush : Theme.TextBrush;
+                    break;
+                case Border border when border.Background != null:
+                    border.Background = Theme.SurfaceBrush;
+                    border.BorderBrush = Theme.PaperBorderBrush;
+                    break;
+                case Button button:
+                    button.Style = AppUi.ButtonStyle();
+                    break;
+            }
+            if (node is Control control) control.Foreground = Theme.TextBrush;
+            foreach (var child in LogicalTreeHelper.GetChildren(node).OfType<DependencyObject>())
+                Apply(child);
+        }
+
+        if (window.Content is DependencyObject content) Apply(content);
     }
 }

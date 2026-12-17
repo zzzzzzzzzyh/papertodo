@@ -47,7 +47,42 @@ class SyncJson {
   static Map<String, dynamic> paperContent(PaperData value) =>
       paper(value, includeItems: false)
         ..remove('paperOrder')
-        ..remove('paperOrderUpdatedAt');
+        ..remove('paperOrderUpdatedAt')
+        ..remove('desktopVisibility')
+        ..remove('desktopPosition');
+
+  // Desktop layout is carried through mobile sync without applying it to the
+  // phone's interface. Use the same tie-breaks as the Windows merge.
+  static void mergeDesktopLayout(PaperData paper, PaperData? local, PaperData? remote) {
+    for (final key in ['desktopVisibility', 'desktopPosition']) {
+      Map? read(PaperData? source) {
+        final value = source?.extraFields[key];
+        if (value is! Map || value['updatedAt'] is! int || value['updatedAt'] <= 0) return null;
+        if (key == 'desktopVisibility') return value['visible'] is bool ? value : null;
+        final x = value['xRatio'], y = value['yRatio'];
+        return x is num && y is num && x.isFinite && y.isFinite &&
+            x >= 0 && x <= 1 && y >= 0 && y <= 1 ? value : null;
+      }
+
+      final a = read(local);
+      final b = read(remote);
+      var winner = a ?? b;
+      if (a != null && b != null) {
+        final tieWins = key == 'desktopVisibility'
+            ? b['visible'] == true && a['visible'] == false
+            : b['xRatio'] > a['xRatio'] || b['xRatio'] == a['xRatio'] && b['yRatio'] > a['yRatio'];
+        if (b['updatedAt'] > a['updatedAt'] ||
+            b['updatedAt'] == a['updatedAt'] && tieWins) {
+          winner = b;
+        }
+      }
+      if (winner == null) {
+        paper.extraFields.remove(key);
+      } else {
+        paper.extraFields[key] = cloneMap(winner.cast<String, dynamic>());
+      }
+    }
+  }
 
   static String tombstoneKey(SyncTombstone t) => '${t.type}:${t.parentPaperId ?? ''}:${t.id}';
   static bool isKnowledgeDeletion(SyncTombstone t) => t.type == 'knowledgePaper' || t.type == 'knowledgeNode';
@@ -307,6 +342,7 @@ class DataMergeEngine {
         p.paperOrder = b.paperOrder;
         p.paperOrderUpdatedAt = b.paperOrderUpdatedAt;
       }
+      SyncJson.mergeDesktopLayout(p, a, b);
       p.isDeleted = false;
       if (knowledge) {
         KnowledgeSync.merge(p, a, b, tombstones);

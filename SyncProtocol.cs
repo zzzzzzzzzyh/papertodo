@@ -59,6 +59,8 @@ public static class SyncProtocol
         var content = Paper(paper, false);
         content.Remove("paperOrder");
         content.Remove("paperOrderUpdatedAt");
+        content.Remove("desktopVisibility");
+        content.Remove("desktopPosition");
         return content;
     }
 
@@ -115,6 +117,8 @@ public static class SyncProtocol
             if (IsKnowledge(paper) && obj.ContainsKey("knowledgeNodes") && obj["knowledgeNodes"] is not JsonArray)
                 throw new JsonException("Invalid knowledge node list.");
             paper.PresentSyncFields = obj.Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
+            if (paper.DesktopVisibility is { UpdatedAt: <= 0 }) paper.DesktopVisibility = null;
+            if (paper.DesktopPosition?.IsValid() == false) paper.DesktopPosition = null;
             paper.UpdatedAt = obj["updatedAt"]?.GetValue<long>() ?? 0;
             paper.Items ??= new();
             paper.NoteCanvasElements ??= new();

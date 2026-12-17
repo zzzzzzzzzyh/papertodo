@@ -194,18 +194,21 @@ public sealed class SyncWorker : IDisposable
         _controller.PrepareSyncState();
         var localState = _controller.State;
         var localJson = SyncProtocol.Serialize(localState, channel);
-        if (remoteJson != null && provider.Revision.NotModified && localJson == remoteJson) return remoteJson;
+        var hasUnsharedLayout = localState.Papers.Any(p =>
+            (p.Type == PaperTypes.Knowledge) == (channel == SyncChannel.Knowledge) &&
+            (p.DesktopVisibility == null || p.DesktopPosition == null));
+        if (!hasUnsharedLayout && remoteJson != null && provider.Revision.NotModified && localJson == remoteJson) return remoteJson;
         var needUpload = remoteJson == null;
-        if (remoteJson != null)
-        {
-            var remoteState = SyncProtocol.Deserialize(remoteJson, channel);
-            var mergeResult = DataMergeEngine.Merge(localState, remoteState, channel);
-            if (mergeResult.HasChangesToLocal) _controller.ApplySyncMergeResult(mergeResult.MergedState);
-            needUpload = mergeResult.HasChangesToRemote || SyncProtocol.NeedsRewrite(remoteJson);
-        }
-        else if (channel == SyncChannel.Knowledge && !HasKnowledge(localState))
+        if (remoteJson == null && channel == SyncChannel.Knowledge && !HasKnowledge(localState))
         {
             return null;
+        }
+        if (remoteJson != null || hasUnsharedLayout)
+        {
+            var remoteState = remoteJson == null ? new AppState() : SyncProtocol.Deserialize(remoteJson, channel);
+            var mergeResult = DataMergeEngine.Merge(localState, remoteState, channel, AppController.InitialDesktopPosition);
+            if (mergeResult.HasChangesToLocal) _controller.ApplySyncMergeResult(mergeResult.MergedState);
+            needUpload |= mergeResult.HasChangesToRemote || remoteJson != null && SyncProtocol.NeedsRewrite(remoteJson);
         }
 
         if (needUpload)

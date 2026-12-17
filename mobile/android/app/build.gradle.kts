@@ -32,6 +32,10 @@ android {
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
+    // Compress native libraries in the universal APK while retaining all Flutter ABIs.
+    packaging.jniLibs.useLegacyPackaging = true
+    packaging.jniLibs.excludes.add("lib/x86/**")
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

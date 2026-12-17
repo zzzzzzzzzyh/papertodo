@@ -18,7 +18,8 @@ public sealed class DataMergeResult
 
 public static class DataMergeEngine
 {
-    public static DataMergeResult Merge(AppState localState, AppState remoteState, SyncChannel? channel = null)
+    public static DataMergeResult Merge(AppState localState, AppState remoteState, SyncChannel? channel = null,
+        Func<PaperData, PaperDesktopPosition>? captureDesktopPosition = null)
     {
         ArgumentNullException.ThrowIfNull(localState);
         ArgumentNullException.ThrowIfNull(remoteState);
@@ -96,6 +97,7 @@ public static class DataMergeEngine
                     paper.PaperOrderUpdatedAt = rp.PaperOrderUpdatedAt;
                 }
             }
+            MergeDesktopLayout(paper, lp, rp, captureDesktopPosition);
             paper.PresentSyncFields = null;
             paper.IsDeleted = false;
             if (knowledge)
@@ -134,5 +136,22 @@ public static class DataMergeEngine
             PapersDeleted = local.Count - papers.Count(p => local.ContainsKey(p.Id)),
             PapersUpdated = papers.Count(p => local.TryGetValue(p.Id, out var old) && !JsonNode.DeepEquals(SyncProtocol.Paper(old), SyncProtocol.Paper(p)))
         };
+    }
+
+    private static void MergeDesktopLayout(PaperData paper, PaperData? local, PaperData? remote,
+        Func<PaperData, PaperDesktopPosition>? capturePosition)
+    {
+        var a = local?.DesktopVisibility;
+        var b = remote?.DesktopVisibility;
+        var visibility = b != null && (a == null || b.UpdatedAt > a.UpdatedAt ||
+            b.UpdatedAt == a.UpdatedAt && b.Visible && !a.Visible) ? b : a;
+        var x = local?.DesktopPosition;
+        var y = remote?.DesktopPosition;
+        var position = y != null && (x == null || y.UpdatedAt > x.UpdatedAt ||
+            y.UpdatedAt == x.UpdatedAt && (y.XRatio > x.XRatio || y.XRatio == x.XRatio && y.YRatio > x.YRatio)) ? y : x;
+
+        if (visibility != null && visibility != a) paper.IsVisible = visibility.Visible;
+        paper.DesktopVisibility = visibility ?? (capturePosition != null && local != null ? new(local.IsVisible, 1) : null);
+        paper.DesktopPosition = position ?? (local != null ? capturePosition?.Invoke(local) : null);
     }
 }

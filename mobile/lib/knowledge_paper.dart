@@ -91,7 +91,7 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
   KnowledgeAi? _ai;
   bool _aiAutomatic = false;
   KnowledgeProposal? _proposal;
-  (KnowledgeAiMode, List<String>)? _retryAi;
+  VoidCallback? _retryAi;
 
   String get _viewKey => 'paper:${widget.paper.id}';
 
@@ -879,16 +879,168 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
     await _commit((edit) => edit.recover(selection.recoveryNodes));
   }
 
+  Future<void> _pickOrganization({String? initialId}) async {
+    if (_ai != null || _tree.byId.isEmpty) return;
+    if (!_settings.canRequest) {
+      setState(() => _status = '请先在知识纸片设置中测试并启用 AI 整理');
+      return;
+    }
+    final tree = _tree;
+    var selected = initialId;
+    final expanded = {
+      if (initialId != null) ...tree.path(initialId).map((node) => node.id),
+    };
+    final pendingRoots = tree.byId.values
+        .where((node) => tree.pending.contains(node.id))
+        .toList();
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) {
+          final rows = <(KnowledgeNode, int)>[];
+          final stack = [
+            ...pendingRoots.reversed.map((node) => (node, 0)),
+            ...(tree.children[null] ?? []).reversed.map((node) => (node, 0)),
+          ];
+          while (stack.isNotEmpty) {
+            final row = stack.removeLast();
+            rows.add(row);
+            if (expanded.contains(row.$1.id)) {
+              stack.addAll(
+                (tree.children[row.$1.id] ?? []).reversed.map(
+                  (node) => (node, row.$2 + 1),
+                ),
+              );
+            }
+          }
+          return AlertDialog(
+            title: const Text('选择整理范围'),
+            content: SizedBox(
+              width: 480,
+              height: MediaQuery.sizeOf(context).height * .48,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('选中分支会整理其下所有层级的子节点。选中末级节点只整理该节点。'),
+                  const SizedBox(height: 8),
+                  ListTile(
+                    selected: selected == null,
+                    leading: const Icon(Icons.article_outlined),
+                    title: const Text('整张纸片'),
+                    onTap: () => update(() => selected = null),
+                  ),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: rows.length,
+                      itemBuilder: (context, index) {
+                        final (node, depth) = rows[index];
+                        final hasChildren =
+                            tree.children[node.id]?.isNotEmpty ?? false;
+                        return ListTile(
+                          dense: true,
+                          selected: selected == node.id,
+                          contentPadding: EdgeInsets.only(
+                            left: 12.0 * math.min(depth, 6),
+                            right: 6,
+                          ),
+                          leading: hasChildren
+                              ? IconButton(
+                                  tooltip: expanded.contains(node.id)
+                                      ? '收起'
+                                      : '展开',
+                                  icon: Icon(
+                                    expanded.contains(node.id)
+                                        ? Icons.expand_more
+                                        : Icons.chevron_right,
+                                  ),
+                                  onPressed: () => update(() {
+                                    if (!expanded.add(node.id)) {
+                                      expanded.remove(node.id);
+                                    }
+                                  }),
+                                )
+                              : const SizedBox(
+                                  width: 48,
+                                  child: Icon(Icons.notes, size: 18),
+                                ),
+                          title: Text(
+                            node.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: selected == node.id
+                              ? const Icon(Icons.check)
+                              : null,
+                          onTap: () => update(() => selected = node.id),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('继续'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (!mounted || accepted != true) return;
+    if (!identical(tree, _tree)) {
+      setState(() => _status = '纸片已变化，请重新选择整理范围');
+      return;
+    }
+    final id = selected;
+    if (id == null) {
+      await _organize(KnowledgeAiMode.branch, tree.byId.keys.toList());
+    } else {
+      await _organizeNode(id);
+    }
+  }
+
+  Future<void> _organizeNode(String id) async {
+    if (!_tree.byId.containsKey(id)) return;
+    final branch = _tree.branch(id);
+    if (branch.length == 1) {
+      await _organize(KnowledgeAiMode.single, branch);
+    } else {
+      await _organize(
+        KnowledgeAiMode.branch,
+        branch.skip(1).toList(),
+        branchId: id,
+      );
+    }
+  }
+
   Future<void> _organize(
     KnowledgeAiMode mode,
     List<String> ids, {
     bool automatic = false,
+    String? branchId,
   }) async {
     if (!_settings.canRequest) {
       if (mounted) setState(() => _status = '请先在知识纸片设置中测试并启用 AI 整理');
       return;
     }
     if (_ai != null || ids.isEmpty) return;
+    final tree = _tree;
+    final scope = branchId == null
+        ? null
+        : KnowledgeAiCandidate(
+            'root',
+            KnowledgeNode.fromJson(
+              SyncJson.cloneMap(tree.byId[branchId]!.toJson()),
+            ),
+            tree.pathLabel(branchId),
+          );
     final nodes = ids
         .map((id) => _tree.byId[id])
         .nonNulls
@@ -909,7 +1061,8 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
           title: Text(mode.label),
           content: SingleChildScrollView(
             child: Text(
-              '将向所选服务发送这 ${nodes.length} 条原文和相关候选摘录。\n\n'
+              '将向所选服务发送这 ${nodes.length} 条原文'
+              '${scope == null ? '和相关候选摘录' : '及其目录关系'}。\n\n'
               '${nodes.take(12).map((node) => _tree.pathLabel(node.id)).join('\n')}'
               '${nodes.length > 12 ? '\n其余 ${nodes.length - 12} 条' : ''}',
             ),
@@ -941,17 +1094,23 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
         (automatic && current.behavior != 'auto')) {
       return;
     }
+    if (!identical(tree, _tree)) {
+      setState(() => _status = '纸片已变化，请重新选择整理范围');
+      return;
+    }
     final client = KnowledgeAi();
-    final tree = _tree;
     setState(() {
       _ai = client;
       _aiAutomatic = automatic;
       _status = null;
-      _retryAi = (mode, ids);
+      _retryAi = branchId == null
+          ? () => _organize(mode, ids)
+          : () => _organizeNode(branchId);
     });
+    var showPreview = false;
     try {
       final options = <String, KnowledgeMatch>{};
-      for (final node in nodes) {
+      for (final node in scope == null ? nodes : const <KnowledgeNode>[]) {
         final input = node.content.isNotEmpty ? node.content : node.title;
         final lexical = _searchIndex.search(input, exclude: node.id);
         final semantic = _modelReady && _modelError == null
@@ -976,13 +1135,22 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
       final ranked = options.values.toList()
         ..sort((a, b) => b.score.compareTo(a.score));
       final key = await KnowledgeDevice.readKey(current);
-      final proposal = await client.suggest(current, key, mode, nodes, ranked);
+      final proposal = await client.suggest(
+        current,
+        key,
+        mode,
+        nodes,
+        ranked,
+        scope: scope,
+      );
       if (!mounted || _ai != client) return;
       if (!proposal.appliesTo(_tree)) throw StateError('来源或候选已变化，请重新分析');
       setState(() {
-        _proposal = proposal;
+        _proposal = proposal.suggestions.isEmpty ? null : proposal;
+        if (_proposal == null) _status = '当前范围没有需要调整的知识点';
         _retryAi = null;
       });
+      showPreview = !automatic && proposal.suggestions.isNotEmpty;
     } catch (error) {
       if (mounted && _ai == client) {
         setState(
@@ -997,77 +1165,119 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
       client.cancel();
       if (mounted && _ai == client) setState(() => _ai = null);
     }
+    if (mounted && showPreview) await _preview();
   }
 
   Future<void> _preview() async {
     final proposal = _proposal;
     if (proposal == null) return;
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('${proposal.mode.label}预览'),
-        content: SizedBox(
-          width: 520,
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final suggestion in proposal.suggestions) ...[
-                  for (final source in suggestion.sources) ...[
-                    Text(
-                      _tree.pathLabel(source.node.id),
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                    Text(source.node.content),
-                  ],
-                  const SizedBox(height: 8),
-                  Text(
-                    suggestion.title,
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  if (suggestion.summary.isNotEmpty) Text(suggestion.summary),
-                  if (suggestion.content != null) Text(suggestion.content!),
-                  Text(
-                    [
-                      if ((proposal.mode == KnowledgeAiMode.single ||
-                              proposal.mode == KnowledgeAiMode.branch) &&
-                          suggestion.sources.first.node.placement == 'manual')
-                        '保留原位置'
-                      else
-                        suggestion.parent?.path ?? widget.paper.title,
-                      ...suggestion.newPath,
-                    ].join(' › '),
-                  ),
-                  if (suggestion.reason.isNotEmpty) Text(suggestion.reason),
-                  if (suggestion.related.isNotEmpty)
-                    Text(
-                      '相关节点 · ${suggestion.related.map((node) => node.path).join('、')}',
-                    ),
-                  const Divider(),
-                ],
+    final checked = proposal.suggestions.toSet();
+    final confirm = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (context) => StatefulBuilder(
+          builder: (context, update) => Scaffold(
+            appBar: AppBar(
+              title: Text('${proposal.mode.label}预览'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('丢弃'),
+                ),
               ],
+            ),
+            body: ListView.builder(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+              itemCount: proposal.suggestions.length,
+              itemBuilder: (context, index) {
+                final suggestion = proposal.suggestions[index];
+                final source = suggestion.sources.first.node;
+                final keepsParent = proposal.keepsParent(suggestion);
+                final destination = keepsParent
+                    ? _tree.pathLabel(source.id, includeNode: false)
+                    : suggestion.parent?.path ??
+                          proposal.scope?.path ??
+                          widget.paper.title;
+                return Card(
+                  clipBehavior: Clip.antiAlias,
+                  child: ExpansionTile(
+                    key: PageStorageKey(index),
+                    leading: Checkbox(
+                      value: checked.contains(suggestion),
+                      semanticLabel: '应用 ${suggestion.title}',
+                      onChanged: (value) => update(() {
+                        if (value == true) {
+                          checked.add(suggestion);
+                        } else {
+                          checked.remove(suggestion);
+                        }
+                      }),
+                    ),
+                    title: Text(suggestion.title),
+                    subtitle: Text(
+                      [
+                        destination.isEmpty ? '纸片根目录' : destination,
+                        if (!keepsParent) ...suggestion.newPath,
+                      ].join(' › '),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                    childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                    children: [
+                      if (suggestion.summary.isNotEmpty)
+                        Text(suggestion.summary),
+                      if (suggestion.content != null)
+                        SelectableText(suggestion.content!),
+                      if (suggestion.reason.isNotEmpty) Text(suggestion.reason),
+                      if (suggestion.related.isNotEmpty)
+                        Text(
+                          '相关节点 · ${suggestion.related.map((node) => node.path).join('、')}',
+                        ),
+                      const Divider(),
+                      Text('原文', style: Theme.of(context).textTheme.labelLarge),
+                      for (final origin in suggestion.sources) ...[
+                        Text(_tree.pathLabel(origin.node.id)),
+                        SelectableText(
+                          origin.node.content.isEmpty
+                              ? origin.node.title
+                              : origin.node.content,
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                    ],
+                  ),
+                );
+              },
+            ),
+            bottomNavigationBar: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '已选 ${checked.length} / ${proposal.suggestions.length} 项',
+                      ),
+                    ),
+                    FilledButton(
+                      onPressed: checked.isEmpty
+                          ? null
+                          : () => Navigator.pop(context, true),
+                      child: const Text('应用所选'),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('稍后'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('丢弃'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('应用建议'),
-          ),
-        ],
       ),
     );
-    if (!mounted || confirm == null) return;
-    if (!confirm || await _commit(proposal.apply)) {
-      if (mounted) {
+    if (!mounted || confirm == null || !identical(proposal, _proposal)) return;
+    if (!confirm ||
+        await _commit((edit) => proposal.apply(edit, selected: checked))) {
+      if (mounted && identical(proposal, _proposal)) {
         setState(() {
           _proposal = null;
           _checked.clear();
@@ -1201,7 +1411,9 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
                       trailing: TextButton(
                         onPressed: () => _organize(
                           KnowledgeAiMode.branch,
-                          _tree.pending.toList(),
+                          {
+                            for (final id in _tree.pending) ..._tree.branch(id),
+                          }.toList(),
                         ),
                         child: const Text('整理'),
                       ),
@@ -1335,7 +1547,10 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
                     }
                   });
                 } else {
-                  setState(() => _selected = selected ? null : id);
+                  setState(() {
+                    final opened = branch && _collapsed.remove(id);
+                    _selected = selected && !opened ? null : id;
+                  });
                   _scheduleViewSave();
                 }
               },
@@ -1403,9 +1618,7 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
           });
           _scheduleViewSave();
         case 'organize':
-          unawaited(_organize(KnowledgeAiMode.single, [node.id]));
-        case 'branch':
-          unawaited(_organize(KnowledgeAiMode.branch, _tree.branch(node.id)));
+          unawaited(_pickOrganization(initialId: node.id));
         case 'split':
           unawaited(_organize(KnowledgeAiMode.split, [node.id]));
         case 'select':
@@ -1426,8 +1639,7 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
       const PopupMenuItem(value: 'focus', child: Text('聚焦此分支')),
       if (node.placement == 'pending')
         const PopupMenuItem(value: 'suggest', child: Text('查找放置位置')),
-      const PopupMenuItem(value: 'organize', child: Text('AI 整理节点')),
-      const PopupMenuItem(value: 'branch', child: Text('整理成分支')),
+      const PopupMenuItem(value: 'organize', child: Text('AI 整理')),
       const PopupMenuItem(value: 'split', child: Text('预览拆分')),
       const PopupMenuItem(value: 'select', child: Text('多选节点')),
       const PopupMenuItem(value: 'delete', child: Text('删除')),
@@ -1626,11 +1838,8 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
                         onPressed: () => _locate(id, fromSearch: false),
                         child: const Text('查看已有记录'),
                       ),
-                    if (_retryAi case (final mode, final ids) when _ai == null)
-                      TextButton(
-                        onPressed: () => _organize(mode, ids),
-                        child: const Text('重试'),
-                      ),
+                    if (_retryAi case final retry? when _ai == null)
+                      TextButton(onPressed: retry, child: const Text('重试')),
                     IconButton(
                       tooltip: '关闭提示',
                       onPressed: () => setState(() => _status = null),
@@ -1790,6 +1999,8 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
                     unawaited(_undoLast());
                   case 'recover':
                     unawaited(_recover());
+                  case 'organize':
+                    unawaited(_pickOrganization(initialId: _selected));
                   case 'select':
                     setState(() {
                       _selecting = true;
@@ -1814,6 +2025,7 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
                 ),
                 if (hasRecovery)
                   const PopupMenuItem(value: 'recover', child: Text('恢复并发编辑')),
+                const PopupMenuItem(value: 'organize', child: Text('AI 整理')),
                 const PopupMenuItem(value: 'select', child: Text('多选整理')),
                 const PopupMenuItem(value: 'settings', child: Text('知识纸片设置')),
                 const PopupMenuItem(value: 'delete', child: Text('删除纸片')),

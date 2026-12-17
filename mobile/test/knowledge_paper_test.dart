@@ -133,6 +133,46 @@ void main() {
       expect(proposal.appliesTo(KnowledgeTree(paper)), isTrue);
       destination.title = '已更新';
       expect(proposal.appliesTo(KnowledgeTree(paper)), isFalse);
+
+      input
+        ..parentId = destination.id
+        ..placement = 'manual';
+      final nested = KnowledgeNode(
+        id: 'private-nested-id',
+        title: 'volatile',
+        parentId: input.id,
+        placement: 'manual',
+      );
+      paper.knowledgeNodes.add(nested);
+      final scope = KnowledgeAiCandidate(
+        'root',
+        destination,
+        KnowledgeTree(paper).pathLabel(destination.id),
+      );
+      parent = 'root';
+      final branch = await service.suggest(
+        settings,
+        '',
+        KnowledgeAiMode.branch,
+        [input, nested],
+        [],
+        scope: scope,
+      );
+      final payload = jsonDecode(sent['messages'][1]['content']) as Map;
+      expect(payload['scope'], destination.title);
+      expect(payload['sources'].map((row) => row['currentParent']), [
+        'root',
+        's1',
+      ]);
+      expect(jsonEncode(payload), isNot(contains('private-')));
+      final edit = KnowledgeEdit(AppState(), paper);
+      branch.apply(edit, selected: {});
+      expect(input.title, isNot('可见性'));
+      branch.apply(edit, selected: branch.suggestions.toSet());
+      expect(input.title, '可见性');
+      expect(input.parentId, destination.id);
+      expect(nested.parentId, input.id);
+      expect(destination.title, '已更新');
     },
   );
 

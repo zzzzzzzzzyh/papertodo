@@ -7,6 +7,46 @@ namespace PaperTodo.Tests;
 public class SyncReliabilityTests
 {
     [TestMethod]
+    public void DesktopLayoutMergesSeparatelyAndResolvesAgainstTheReceivingWorkArea()
+    {
+        var localPaper = new PaperData { Id = "note", Title = "local edit", UpdatedAt = 90, Width = 280, Height = 360 };
+        var local = new AppState { Papers = [localPaper] };
+        var tracker = new SyncChangeTracker();
+        tracker.Capture(local);
+        localPaper.IsVisible = false;
+        Assert.IsTrue(tracker.Update(local));
+        Assert.AreEqual(90L, localPaper.UpdatedAt);
+        Assert.AreEqual(false, localPaper.DesktopVisibility!.Visible);
+
+        var original = new System.Windows.Rect(0, 0, 1920, 1040);
+        var receiver = new System.Windows.Rect(-1280, 40, 1280, 760);
+        localPaper.X = 820;
+        localPaper.Y = 340;
+        var placement = PaperDesktopPosition.Capture(original, localPaper, 50);
+        Assert.IsTrue(placement.IsValid());
+        var incoming = SyncProtocol.Deserialize(SyncProtocol.Serialize(new AppState { Papers = [
+            new PaperData { Id = "note", Title = "old title", UpdatedAt = 40,
+                DesktopVisibility = new(true, 40), DesktopPosition = placement }
+        ] }));
+        var merged = DataMergeEngine.Merge(local, incoming).MergedState;
+        var paper = merged.Papers.Single();
+        Assert.AreEqual("local edit", paper.Title);
+        Assert.IsFalse(paper.IsVisible);
+        Assert.AreEqual(placement, paper.DesktopPosition);
+        Assert.IsNull(localPaper.DesktopPosition);
+        Assert.AreEqual(820d, paper.X);
+        var mapped = placement.Resolve(receiver, paper);
+        Assert.AreEqual(-780d, mapped.X, 0.001);
+        Assert.AreEqual(240d, mapped.Y, 0.001);
+        Assert.AreEqual(SyncProtocol.Serialize(merged), SyncProtocol.Serialize(DataMergeEngine.Merge(incoming, local).MergedState));
+        using var json = JsonDocument.Parse(SyncProtocol.Serialize(merged));
+        var wire = json.RootElement.GetProperty("papers")[0];
+        Assert.IsFalse(wire.TryGetProperty("x", out _));
+        Assert.IsFalse(wire.TryGetProperty("width", out _));
+        Assert.IsFalse(wire.TryGetProperty("isVisible", out _));
+    }
+
+    [TestMethod]
     public void PaperOrderDoesNotChangeCapsuleQueueOrOverwriteOfflineEdits()
     {
         var first = new PaperData { Id = "z", UpdatedAt = 10, X = 333 };
