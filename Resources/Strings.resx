@@ -355,7 +355,7 @@
     <value>增加标题字数上限</value>
   </data>
   <data name="SettingsMaxTitleLength" xml:space="preserve">
-    <value>标题字数上限</value>
+    <value>胶囊标题显示字数</value>
   </data>
   <data name="SettingsCapsuleCollapseAll" xml:space="preserve">
     <value>显示主胶囊</value>
@@ -567,7 +567,7 @@
     <value>在胶囊队列顶部显示主胶囊，用于一键收起或展开当前队列。</value>
   </data>
   <data name="TipMaxTitleLength" xml:space="preserve">
-    <value>纸片标题和胶囊显示的最大字数。</value>
+    <value>仅限制胶囊显示的字数，完整标题会保留。</value>
   </data>
   <data name="TipStartup" xml:space="preserve">
     <value>开机时自动启动 PaperTodo。</value>

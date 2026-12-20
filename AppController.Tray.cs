@@ -251,7 +251,11 @@ public sealed partial class AppController
 
         var popupItems = new FrameworkElementFactory(typeof(ItemsPresenter));
         popupItems.SetValue(KeyboardNavigation.DirectionalNavigationProperty, KeyboardNavigationMode.Cycle);
-        popupBorder.AppendChild(popupItems);
+        var scroll = new FrameworkElementFactory(typeof(ScrollViewer));
+        scroll.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
+        scroll.SetValue(FrameworkElement.MaxHeightProperty, new DynamicResourceExtension("TraySubmenuMaxHeight"));
+        scroll.AppendChild(popupItems);
+        popupBorder.AppendChild(scroll);
         popup.AppendChild(popupBorder);
         root.AppendChild(popup);
 
@@ -427,6 +431,7 @@ public sealed partial class AppController
         menu.Resources["TrayTextBrushKey"] = TrayTextBrush;
         menu.Resources["TrayWeakTextBrushKey"] = TrayWeakTextBrush;
         menu.Resources["TrayHoverBrushKey"] = TrayHoverBrush;
+        menu.Resources["TraySubmenuMaxHeight"] = TrayMenuMaxHeight();
     }
 
     private void RebuildTrayMenu()
@@ -465,9 +470,22 @@ public sealed partial class AppController
             _trayMenu.Items.Add(TraySeparator());
             _trayMenu.Items.Add(TrayHeader(Strings.Get("TrayPapers")));
 
-            foreach (var paper in PaperOrdering.Display(State.Papers))
+            var groups = PaperOrdering.Display(State.Papers).ToLookup(p => p.Type);
+            foreach (var (type, key) in new[]
             {
-                _trayMenu.Items.Add(TrayPaperItem(paper));
+                (PaperTypes.Todo, "OutlineTodoPapers"),
+                (PaperTypes.Note, "OutlineNotes"),
+                (PaperTypes.Knowledge, "KnowledgePapers")
+            })
+            {
+                if (!groups.Contains(type)) continue;
+                var group = new MenuItem
+                {
+                    Header = $"{Strings.Get(key)} ({groups[type].Count()})",
+                    Style = SharedTrayMenuItemStyle
+                };
+                foreach (var paper in groups[type]) group.Items.Add(TrayPaperItem(paper));
+                _trayMenu.Items.Add(group);
             }
         }
 
@@ -574,10 +592,11 @@ public sealed partial class AppController
             VerticalAlignment = VerticalAlignment.Center
         };
 
-        var normalLabelText = PaperLabel(paper);
+        var normalLabelText = PaperTitleText(paper);
         var label = new TextBlock
         {
             Text = normalLabelText,
+            ToolTip = new TextBlock { Text = normalLabelText, MaxWidth = 420, TextWrapping = TextWrapping.Wrap },
             Foreground = TrayTextBrush,
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxWidth = 118,
@@ -866,11 +885,6 @@ public sealed partial class AppController
             Margin = new Thickness(8, 3, 8, 3),
             Template = SharedSeparatorTemplate
         };
-    }
-
-    private string PaperLabel(PaperData paper)
-    {
-        return PaperCapsuleTitle(paper);
     }
 
     private static string PaperTypeIcon(PaperData paper)

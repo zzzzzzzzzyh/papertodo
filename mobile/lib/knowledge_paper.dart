@@ -1937,13 +1937,17 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
               }
             },
           ),
-          title: Text(
-            _searching
-                ? '搜索'
-                : widget.paper.title.isEmpty
-                ? '知识纸片'
-                : widget.paper.title,
-            overflow: TextOverflow.ellipsis,
+          title: InkWell(
+            onTap: _searching ? null : widget.rename,
+            child: Text(
+              _searching
+                  ? '搜索'
+                  : widget.paper.title.isEmpty
+                  ? '知识纸片'
+                  : widget.paper.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
           actions: [
             if (_located && !_searching)

@@ -43,6 +43,14 @@ public sealed partial class OutlineWindow : Window
     {
         _controller = controller;
 
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.S || Keyboard.Modifiers != ModifierKeys.Control) return;
+            e.Handled = true;
+            FocusManager.SetFocusedElement(this, null);
+            Keyboard.ClearFocus();
+            _controller.SaveNow();
+        };
         Title = Strings.Get("OutlineWindowTitle");
         Width = 1080;
         Height = 720;
@@ -1060,6 +1068,7 @@ public sealed partial class OutlineWindow : Window
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
+        title.ToolTip = new TextBlock { Text = title.Text, MaxWidth = 420, TextWrapping = TextWrapping.Wrap };
         Grid.SetColumn(title, 2);
         rowGrid.Children.Add(title);
 

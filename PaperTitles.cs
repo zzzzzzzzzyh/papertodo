@@ -4,10 +4,7 @@ namespace PaperTodo;
 
 public static class PaperTitles
 {
-    // Hard storage cap. Titles are never stored longer than this regardless of the user setting.
-    public const int MaxTitleLength = 40;
-
-    // User-configurable display/edit cap (Settings → 胶囊标题最大字数).
+    // This setting only controls the capsule preview.
     public const int DefaultMaxTitleLength = 6;
     public const int MinConfigurableTitleLength = 2;
     public const int MaxConfigurableTitleLength = 20;
@@ -36,14 +33,7 @@ public static class PaperTitles
 
     public static string CleanCustomTitle(string? title)
     {
-        return CleanCustomTitle(title, MaxTitleLength);
-    }
-
-    public static string CleanCustomTitle(string? title, int maxLength)
-    {
-        var cleaned = (title ?? "").Trim();
-        cleaned = string.Join("", cleaned.Where(ch => !char.IsControl(ch)));
-        return TakeTextElements(cleaned, Math.Clamp(maxLength, 1, MaxTitleLength));
+        return string.Concat((title ?? "").Where(ch => !char.IsControl(ch))).Trim();
     }
 
     public static string EffectiveTitle(PaperData paper, int fallbackNumber)
@@ -54,12 +44,7 @@ public static class PaperTitles
             : title;
     }
 
-    public static string CapsuleText(PaperData paper, int fallbackNumber)
-    {
-        return EffectiveTitle(paper, fallbackNumber);
-    }
-
-    private static string TakeTextElements(string text, int maxLength)
+    public static string CapsuleText(string text, int maxLength)
     {
         var indexes = StringInfo.ParseCombiningCharacters(text);
         if (indexes.Length <= maxLength)
@@ -67,6 +52,6 @@ public static class PaperTitles
             return text;
         }
 
-        return text[..indexes[maxLength]];
+        return text[..indexes[maxLength]] + "…";
     }
 }

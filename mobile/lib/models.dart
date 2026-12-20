@@ -215,6 +215,14 @@ class PaperData {
         noteCanvasElements = noteCanvasElements ?? [],
         updatedAt = updatedAt ?? DateTime.now().millisecondsSinceEpoch;
 
+  // Seed Windows visibility only on creation. Existing desktop revisions
+  // are forwarded unchanged when the phone edits a paper.
+  factory PaperData.fromPhone({required int paperOrder, required String type, String title = ''}) {
+    final paper = PaperData(paperOrder: paperOrder, type: type, title: title);
+    paper.extraFields['desktopVisibility'] = {'visible': false, 'updatedAt': paper.updatedAt};
+    return paper;
+  }
+
   factory PaperData.fromJson(Map<String, dynamic> json) {
     final itemsList = (json['items'] as List<dynamic>?)
             ?.map((i) => PaperItem.fromJson(i as Map<String, dynamic>))

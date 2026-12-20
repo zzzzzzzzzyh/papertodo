@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/intl.dart';
 import 'models.dart';
+import 'paper_transition.dart';
 import 'notification_service.dart';
 import 'sync_service.dart';
 import 'companion_service.dart';
@@ -106,8 +107,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
   bool _isSyncing = false;
   String? _selectedPaperId;
   String? _compactPaperId;
+  PaperData? _quickDraft;
+  String _pendingTodoText = '';
   Rect? _cardOrigin;
   Widget? _cardPreview;
+  final _createButton = GlobalKey();
+  final _detailFocus = FocusNode();
   Timer? _compactNoteSaveTimer;
   final _paperSearch = TextEditingController();
   Timer? _notificationTimer;
@@ -152,6 +157,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     _compactTabs.dispose();
     _widgetNavigation.setMethodCallHandler(null);
     _paperSearch.dispose();
+    _detailFocus.dispose();
     _compactNoteSaveTimer?.cancel();
     _notificationTimer?.cancel();
     _debounceSyncTimer?.cancel();
@@ -386,87 +392,18 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
 
     final isBookmarkMode = _state.mobileViewMode == 'bookmark';
     final isCompact = _state.mobileViewMode == 'compact';
-    final detail = _compactPaperId == null ? null :
-        _state.papers.where((p) => p.id == _compactPaperId && !p.isDeleted).firstOrNull;
-    final reducedMotion = MediaQuery.disableAnimationsOf(context);
-    return AnimatedSwitcher(
-      duration: reducedMotion ? Duration.zero : const Duration(milliseconds: 360),
-      reverseDuration: reducedMotion ? Duration.zero : const Duration(milliseconds: 290),
-      transitionBuilder: _paperTransition,
-      layoutBuilder: (current, previous) => Stack(
-        fit: StackFit.expand,
-        children: detail == null ? [?current, ...previous]
-            : [...previous, ?current],
+    final detail = _compactPaperId == null ? null : _livePaper(_compactPaperId!);
+    return PaperTransition(
+      overviewBuilder: (_) => _buildOverview(isBookmarkMode, isCompact),
+      detail: detail == null ? null : KeyedSubtree(
+        key: ValueKey(detail.id),
+        child: _buildCompactDetail(detail),
       ),
-      child: detail == null
-          ? _buildOverview(isBookmarkMode, isCompact)
-          : KeyedSubtree(key: ValueKey(detail.id), child: _buildCompactDetail(detail)),
+      origin: _cardOrigin,
+      preview: _cardPreview,
+      focusOnOpen: _quickDraft != null && detail == _quickDraft ? _detailFocus : null,
+      disableAnimations: MediaQuery.disableAnimationsOf(context),
     );
-  }
-
-  Widget _paperTransition(Widget child, Animation<double> animation) {
-    if (child is! KeyedSubtree) return child;
-    final origin = _cardOrigin;
-    final preview = _cardPreview;
-    return LayoutBuilder(builder: (context, constraints) {
-      final screen = Offset.zero & constraints.biggest;
-      final start = origin ?? Rect.fromCenter(
-        center: screen.center, width: screen.width * .86, height: screen.height * .68,
-      );
-      return AnimatedBuilder(
-        animation: animation,
-        child: child,
-        builder: (_, page) {
-          final t = Curves.easeInOutCubicEmphasized.transform(animation.value);
-          final bounds = Rect.lerp(start, screen, t)!;
-          final reveal = const Interval(.12, .76, curve: Curves.easeOut).transform(t);
-          return IgnorePointer(
-            ignoring: animation.status == AnimationStatus.reverse,
-            child: Stack(children: [
-              Positioned.fill(child: ColoredBox(color: Colors.black.withValues(alpha: .13 * t))),
-              Positioned.fromRect(
-                rect: bounds,
-                child: Material(
-                  key: const ValueKey('paper-expansion'),
-                  color: MiuixColors.card,
-                  animationDuration: Duration.zero,
-                  elevation: 8 * (1 - t),
-                  borderRadius: BorderRadius.circular(16 * (1 - t)),
-                  clipBehavior: Clip.antiAlias,
-                  child: Stack(fit: StackFit.expand, children: [
-                    if (preview != null && reveal < 1)
-                      ExcludeSemantics(child: IgnorePointer(child: Opacity(
-                        opacity: 1 - reveal,
-                        child: OverflowBox(
-                          alignment: Alignment.topCenter,
-                          minHeight: start.height, maxHeight: start.height,
-                          minWidth: start.width, maxWidth: start.width,
-                          child: Transform.scale(
-                            scale: bounds.width / start.width,
-                            alignment: Alignment.topCenter,
-                            child: preview,
-                          ),
-                        ),
-                      ))),
-                    // Lay out the detail at full size throughout. Only the card mask and scale animate.
-                    OverflowBox(
-                      alignment: Alignment.topCenter,
-                      minWidth: screen.width, maxWidth: screen.width,
-                      minHeight: screen.height, maxHeight: screen.height,
-                      child: Transform.scale(
-                        alignment: Alignment.topCenter,
-                        scale: bounds.width / screen.width,
-                        child: Opacity(opacity: reveal, child: page),
-                      ),
-                    ),
-                  ]),
-                ),
-              ),
-            ]),
-          );
-        },
-      );
-    });
   }
 
   Widget _buildOverview(bool isBookmarkMode, bool isCompact) {
@@ -587,11 +524,27 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
         ],
       ),
       floatingActionButton: FloatingActionButton(
+        key: _createButton,
         backgroundColor: MiuixColors.primary,
         foregroundColor: Colors.white,
         elevation: 2.5,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        onPressed: _showCreatePaperDialog,
+        onPressed: () {
+          if (!isCompact || _compactTabs.index == 2) {
+            _showCreatePaperDialog();
+            return;
+          }
+          _paperSearch.clear();
+          final draft = PaperData.fromPhone(
+            paperOrder: _state.nextPaperOrder,
+            type: _compactTabs.index == 0 ? 'todo' : 'note',
+          );
+          _quickDraft = draft;
+          _openCompactPaper(draft, _createButton.currentContext, const ColoredBox(
+            color: MiuixColors.primary,
+            child: Icon(Icons.add_rounded, color: Colors.white, size: 28),
+          ));
+        },
         child: const Icon(Icons.add_rounded, size: 28),
       ),
     );
@@ -957,6 +910,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
         ? box.localToGlobal(Offset.zero, ancestor: context.findRenderObject()) & box.size
         : null;
     _cardPreview = preview;
+    _pendingTodoText = '';
     FocusManager.instance.primaryFocus?.unfocus();
     if (_state.mobileViewMode == 'compact') _compactTabs.index = _compactTypeIndex(paper.type);
     setState(() => _compactPaperId = paper.id);
@@ -1070,9 +1024,18 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     );
   }
 
+  void _keepDraft(PaperData paper) {
+    if (paper != _quickDraft) return;
+    paper.paperOrder = _state.nextPaperOrder;
+    _state.papers.add(paper);
+    _quickDraft = null;
+  }
+
   void _changeCompactNote(PaperData paper, String content) {
+    if (content.trim().isNotEmpty) _keepDraft(paper);
     if (paper.content == content) return;
     paper.content = content;
+    if (paper == _quickDraft) return;
     _compactNoteSaveTimer?.cancel();
     _compactNoteSaveTimer = Timer(const Duration(milliseconds: 550), () {
       _compactNoteSaveTimer = null;
@@ -1093,8 +1056,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     final items = paper.items.where((item) => !item.isDeleted && !item.done).toList();
     final completed = paper.items.where((item) => !item.isDeleted && item.done).toList();
     void close() {
+      FocusManager.instance.primaryFocus?.unfocus();
+      if (isTodo && _pendingTodoText.trim().isNotEmpty) _addTodo(paper.id, _pendingTodoText);
+      _pendingTodoText = '';
       _flushCompactNoteSave();
-      setState(() => _compactPaperId = null);
+      setState(() {
+        _quickDraft = null;
+        _compactPaperId = null;
+      });
     }
     if (paper.type == 'knowledge') {
       return KnowledgePaperScreen(
@@ -1118,7 +1087,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
           borderRadius: BorderRadius.circular(8),
           child: Row(
             children: [
-              Flexible(child: Text(_paperTitle(paper),
+              Flexible(child: Text(paper == _quickDraft ? '标题' : _paperTitle(paper),
+                  maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w700, color: MiuixColors.textPrimary))),
               const SizedBox(width: 8),
               const Icon(Icons.edit_outlined, size: 17, color: MiuixColors.textSecondary),
@@ -1189,7 +1159,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                           );
                         },
                       ),
-                      SliverToBoxAdapter(child: _buildFastAppendRow(paper)),
+                      SliverToBoxAdapter(child: _buildFastAppendRow(paper, inDetail: true)),
                       if (completed.isNotEmpty) ...[
                         SliverToBoxAdapter(child: _completedTodoHeading()),
                         SliverList.builder(
@@ -1210,6 +1180,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                     Expanded(
                       child: _CompactNoteEditor(
                         key: ValueKey(paper.id),
+                        focusNode: _detailFocus,
                         content: paper.content,
                         onChanged: (value) => _changeCompactNote(paper, value),
                       ),
@@ -1227,7 +1198,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
         late final Widget card;
         card = Card(child: ListTile(
           leading: const Icon(Icons.account_tree_outlined, color: MiuixColors.primary),
-          title: Text(_paperTitle(paper)),
+          title: Text(_paperTitle(paper), maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(_paperSummary(paper), maxLines: 2, overflow: TextOverflow.ellipsis),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => _openCompactPaper(paper, cardContext, card),
@@ -1267,9 +1238,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    paper.title.isEmpty ? (isTodo ? '待办清单' : '便签') : paper.title,
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5, color: MiuixColors.textPrimary),
+                  child: InkWell(
+                    onTap: () => _renamePaper(paper),
+                    child: Text(_paperTitle(paper), maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5, color: MiuixColors.textPrimary)),
                   ),
                 ),
                 Container(
@@ -2068,13 +2040,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     );
   }
 
-  PaperData? _livePaper(String id) => _state.papers.where((p) => p.id == id && !p.isDeleted).firstOrNull;
+  PaperData? _livePaper(String id) => _quickDraft?.id == id ? _quickDraft : _state.papers.where((p) => p.id == id && !p.isDeleted).firstOrNull;
 
   void _addTodo(String paperId, String input) {
     final paper = _livePaper(paperId);
     final text = input.trim();
     if (paper == null || paper.type != 'todo' || text.isEmpty) return;
     setState(() {
+      _keepDraft(paper);
       var firstOrder = paper.items.fold<int>(1, (first, item) => item.order < first ? item.order : first);
       // Windows reads item ranks as signed 32-bit integers.
       if (firstOrder <= -0x80000000) {
@@ -2170,7 +2143,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('修改标题'),
+        scrollable: true,
         content: TextFormField(
+          maxLines: 6,
+          minLines: 1,
+          inputFormatters: [FilteringTextInputFormatter.singleLineFormatter],
           initialValue: draft,
           autofocus: true,
           textInputAction: TextInputAction.done,
@@ -2188,16 +2165,29 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     final live = _livePaper(paper.id);
     if (live == null || live.title == title) return;
     setState(() {
+      _keepDraft(live);
       live.title = title;
       live.presentSyncFields?.add('title');
     });
     _saveAndNotify();
   }
 
-  Widget _buildFastAppendRow(PaperData paper) =>
-      _FastTodoInput(key: ValueKey('append-${paper.id}'), onAdd: (text) => _addTodo(paper.id, text));
+  Widget _buildFastAppendRow(PaperData paper, {bool inDetail = false}) =>
+      _FastTodoInput(
+        key: ValueKey('append-${paper.id}'),
+        focusNode: inDetail ? _detailFocus : null,
+        onChanged: inDetail ? (value) => _pendingTodoText = value : null,
+        onAdd: (text) => _addTodo(paper.id, text),
+      );
 
   void _deletePaper(PaperData paper) {
+    if (paper == _quickDraft) {
+      setState(() {
+        _quickDraft = null;
+        _compactPaperId = null;
+      });
+      return;
+    }
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -2368,7 +2358,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                 foregroundColor: Colors.white,
               ),
               onPressed: saving ? null : () async {
-                final paper = PaperData(
+                final paper = PaperData.fromPhone(
                   paperOrder: _state.nextPaperOrder,
                   title: title.trim().isEmpty && selectedType == 'knowledge' ? '知识纸片' : title.trim(),
                   type: selectedType,
@@ -2408,7 +2398,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
 }
 
 class _FastTodoInput extends StatefulWidget {
-  const _FastTodoInput({super.key, required this.onAdd});
+  const _FastTodoInput({super.key, required this.onAdd, required this.focusNode, this.onChanged});
+  final ValueChanged<String>? onChanged;
+  final FocusNode? focusNode;
   final ValueChanged<String> onAdd;
 
   @override
@@ -2421,6 +2413,7 @@ class _FastTodoInputState extends State<_FastTodoInput> {
   void _submit() {
     if (_controller.text.trim().isEmpty) return;
     widget.onAdd(_controller.text);
+    widget.onChanged?.call('');
     _controller.clear();
   }
 
@@ -2439,6 +2432,10 @@ class _FastTodoInputState extends State<_FastTodoInput> {
       children: [
         Expanded(child: TextField(
           controller: _controller,
+          focusNode: widget.focusNode,
+          onChanged: widget.onChanged,
+          textInputAction: TextInputAction.next,
+          onEditingComplete: () {},
           decoration: const InputDecoration(hintText: '添加新待办...', border: InputBorder.none, isDense: true),
           style: const TextStyle(fontSize: 14, color: MiuixColors.textPrimary),
           onSubmitted: (_) => _submit(),
@@ -2451,7 +2448,8 @@ class _FastTodoInputState extends State<_FastTodoInput> {
 }
 
 class _CompactNoteEditor extends StatefulWidget {
-  const _CompactNoteEditor({super.key, required this.content, required this.onChanged});
+  const _CompactNoteEditor({super.key, required this.content, required this.onChanged, required this.focusNode});
+  final FocusNode? focusNode;
 
   final String content;
   final ValueChanged<String> onChanged;
@@ -2462,6 +2460,7 @@ class _CompactNoteEditor extends StatefulWidget {
 
 class _CompactNoteEditorState extends State<_CompactNoteEditor> {
   late final _controller = TextEditingController(text: widget.content);
+  final _history = UndoHistoryController();
 
   @override
   void didUpdateWidget(covariant _CompactNoteEditor oldWidget) {
@@ -2476,25 +2475,41 @@ class _CompactNoteEditorState extends State<_CompactNoteEditor> {
 
   @override
   void dispose() {
+    _history.dispose();
     _controller.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => TextField(
-    controller: _controller,
-    onChanged: widget.onChanged,
-    expands: true,
-    maxLines: null,
-    keyboardType: TextInputType.multiline,
-    textAlignVertical: TextAlignVertical.top,
-    style: const TextStyle(fontSize: 17, height: 1.7, color: MiuixColors.textPrimary),
-    decoration: const InputDecoration(
-      hintText: '输入笔记正文',
-      border: InputBorder.none,
-      isCollapsed: true,
-    ),
-  );
+  Widget build(BuildContext context) => Column(children: [
+    Expanded(child: TextField(
+        controller: _controller,
+        undoController: _history,
+        focusNode: widget.focusNode,
+        onChanged: widget.onChanged,
+        expands: true,
+        maxLines: null,
+        keyboardType: TextInputType.multiline,
+        textAlignVertical: TextAlignVertical.top,
+        style: const TextStyle(fontSize: 17, height: 1.7, color: MiuixColors.textPrimary),
+        decoration: const InputDecoration(
+          hintText: '输入笔记正文',
+          border: InputBorder.none,
+          isCollapsed: true,
+        ),
+    )),
+    SafeArea(top: false, child: ValueListenableBuilder(
+      valueListenable: _history,
+      builder: (_, value, _) => Row(children: [
+        IconButton(tooltip: '撤销', onPressed: value.canUndo ? _history.undo : null, icon: const Icon(Icons.undo_rounded)),
+        IconButton(tooltip: '重做', onPressed: value.canRedo ? _history.redo : null, icon: const Icon(Icons.redo_rounded)),
+        const Spacer(),
+        ValueListenableBuilder(valueListenable: _controller,
+          builder: (_, text, _) => Text('${text.text.characters.length} 字',
+            style: const TextStyle(color: MiuixColors.textSecondary, fontSize: 13))),
+      ]),
+    )),
+  ]);
 }
 
 class SettingsScreen extends StatefulWidget {

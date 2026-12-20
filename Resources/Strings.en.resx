@@ -343,7 +343,7 @@
     <value>Increase title length limit</value>
   </data>
   <data name="SettingsMaxTitleLength" xml:space="preserve">
-    <value>Title length limit</value>
+    <value>Capsule title display length</value>
   </data>
   <data name="SettingsCapsuleCollapseAll" xml:space="preserve">
     <value>Show main capsule</value>
@@ -585,7 +585,7 @@ When no system font is selected, papertodo.ttf or papertodo.otf in the app folde
     <value>Show a main capsule at the top of the capsule queue to collapse or expand the current queue.</value>
   </data>
   <data name="TipMaxTitleLength" xml:space="preserve">
-    <value>Maximum number of characters shown in paper titles and capsules.</value>
+    <value>Only limits the capsule preview. The full title is saved.</value>
   </data>
   <data name="TipStartup" xml:space="preserve">
     <value>Launch PaperTodo automatically when Windows starts.</value>

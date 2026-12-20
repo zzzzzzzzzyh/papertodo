@@ -349,6 +349,48 @@ internal static class Program
             Pump();
             Check(todoWindow.IsVisible && Math.Abs(todoWindow.Left - hiddenPosition.X) < 1 && Math.Abs(todoWindow.Top - hiddenPosition.Y) < 1,
                 "cloud layout reopens the same paper window at the resolved position");
+            var tray = (ContextMenu)typeof(AppController).GetMethod("CreateTrayMenu", Private)!.Invoke(controller, null)!;
+            typeof(AppController).GetField("_trayMenu", Private)!.SetValue(controller, tray);
+            typeof(AppController).GetMethod("RebuildTrayMenu", Private)!.Invoke(controller, null);
+            var groups = tray.Items.OfType<MenuItem>().Where(i => i.HasItems).ToList();
+            Check(groups.Count == 3 && groups.Sum(group => group.Items.Count) == controller.State.Papers.Count,
+                "tray menu groups all papers by type");
+            var longTitle = "长标题" + new string('文', 100);
+            controller.UpdatePaperTitle(todo, longTitle);
+            controller.SaveNow(sync: true, notifySync: false);
+            var reloaded = controller.Store.DeserializeState(File.ReadAllText(controller.Store.FilePath))!;
+            Check(reloaded.Papers.Single(p => p.Id == todo.Id).Title == longTitle &&
+                controller.PaperCapsuleTitle(todo).EndsWith("…"), "capsule truncation preserves the full title on disk");
+
+            todoWindow.Activate();
+            var panel = (StackPanel)typeof(PaperWindow).GetField("_todoPanel", Private)!.GetValue(todoWindow)!;
+            typeof(PaperWindow).GetMethod("BeginAppendDraft", Private)!.Invoke(todoWindow, null);
+            Pump();
+            var draftBox = (TextBox)System.Windows.Input.Keyboard.FocusedElement;
+            draftBox.Text = "   ";
+            Check(todo.Items.Count == 2, "empty plus drafts never enter the data model");
+            typeof(PaperWindow).GetMethod("SaveAndFinishEditing", Private)!.Invoke(todoWindow, null);
+            Pump();
+            Check(!draftBox.IsKeyboardFocusWithin && panel.Children.Count == 3, "save ends editing and removes an empty draft");
+            FindControl<CheckBox>(panel.Children[0])!.IsChecked = true;
+            Pump();
+            Check(panel.Children.Count == 4 && panel.Children[2] is TextBlock &&
+                Equals(((Border)panel.Children[3]).Tag, "item"), "completed rows appear below the add button and count");
+            typeof(PaperWindow).GetMethod("Undo", Private)!.Invoke(todoWindow, null);
+            Pump();
+            Check(panel.Children.Count == 3 && todo.Items.All(i => !i.Done), "one undo restores the original group");
+            typeof(PaperWindow).GetMethod("Redo", Private)!.Invoke(todoWindow, null);
+            Pump();
+            FindControl<CheckBox>(panel.Children[3])!.IsChecked = false;
+            Pump();
+            Check(panel.Children.Count == 3, "unchecking the last completed row removes the heading");
+            controller.State.UseCapsuleMode = true;
+            todoWindow.SetCollapsedState(true, animate: false);
+            Check(todo.IsCollapsed, "the todo paper collapses");
+            controller.TogglePaperVisibility(todo);
+            Pump();
+            Check(!todo.IsVisible && !todoWindow.HasVisibleSurface, "hiding a capsule does not reopen its window");
+
             noteWindow.CloseForReal(); todoWindow.CloseForReal(); knowledgeWindow.CloseForReal();
             Pump();
             var fixture = new AppState { Papers = new() { note, todo }, SyncS3SecretKey = "test-secret-must-not-leak" };

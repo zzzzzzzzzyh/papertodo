@@ -136,7 +136,7 @@ Note paper is not a full Markdown editor. It only helps a sheet of paper stay a 
 
 ## Settings
 
-- **Appearance** - Theme, color scheme, todo visual size, title length limit, normal tooltips, and animations.
+- **Appearance** - Theme, color scheme, todo visual size, capsule title display length, normal tooltips, and animations.
 - **Fullscreen topmost mode** - When an external fullscreen window is detected, choose whether papers and edge capsules temporarily step back or stay above fullscreen content.
 - **Todo and notes** - Linked notes for todos, linked note names, and whether linked notes appear as capsules.
 - **Title bar buttons** - Hide the new todo, new note, or external open button separately.

@@ -316,7 +316,7 @@
     <value>タイトルの文字数上限を増やす</value>
   </data>
   <data name="SettingsMaxTitleLength" xml:space="preserve">
-    <value>タイトル文字数上限</value>
+    <value>カプセルのタイトル表示文字数</value>
   </data>
   <data name="SettingsCapsuleCollapseAll" xml:space="preserve">
     <value>メインカプセルを表示</value>
@@ -483,7 +483,7 @@ YaHei または DengXian を選ぶと、UI、トレイ、カプセル、ToDo、�
     <value>カプセル列の上部にメインカプセルを表示し、現在の列を一括で折りたたみ／展開します。</value>
   </data>
   <data name="TipMaxTitleLength" xml:space="preserve">
-    <value>紙片タイトルとカプセルに表示する最大文字数です。</value>
+    <value>カプセルの表示文字数のみを制限します。タイトルは全文保存されます。</value>
   </data>
   <data name="TipStartup" xml:space="preserve">
     <value>Windows の起動時に PaperTodo を自動的に起動します。</value>

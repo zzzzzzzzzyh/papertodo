@@ -723,7 +723,18 @@ public sealed partial class PaperWindow : Window
         PreviewMouseWheel += OnWindowPreviewMouseWheel;
         PreviewMouseLeftButtonUp += OnWindowPreviewMouseLeftButtonUp;
         LostMouseCapture += OnLostMouseCapture;
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.S || Keyboard.Modifiers != ModifierKeys.Control) return;
+            e.Handled = true;
+            SaveAndFinishEditing();
+        };
         PreviewKeyDown += OnWindowPreviewKeyDown;
+        PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (_appendEditRow != null && !IsDescendantOf(e.OriginalSource as DependencyObject, _appendEditRow))
+                Keyboard.ClearFocus();
+        };
         PreviewKeyUp += OnWindowPreviewKeyUp;
         SourceInitialized += (_, _) =>
         {
@@ -760,6 +771,15 @@ public sealed partial class PaperWindow : Window
                 }
             };
         }
+    }
+
+    private void SaveAndFinishEditing()
+    {
+        if (_isEditingTitle) CommitTitleEdit();
+        FocusManager.SetFocusedElement(this, null);
+        Keyboard.ClearFocus();
+        ExitNoteEditor();
+        _controller.SaveNow();
     }
 
     public void CloseForReal()
@@ -1260,7 +1280,6 @@ public sealed partial class PaperWindow : Window
             CaretBrush = TextBrush,
             FontSize = 11,
             FontWeight = FontWeights.SemiBold,
-            MaxLength = PaperTitles.MaxTitleLength,
             // MaxLength is only a coarse UTF-16 guard; the real title limit is applied on commit
             // so IME composition is never interrupted by rewriting TextBox.Text mid-edit.
             Padding = new Thickness(0),
@@ -1981,7 +2000,7 @@ public sealed partial class PaperWindow : Window
         if (_titleText != null)
         {
             _titleText.Text = title;
-            _titleText.ToolTip = Strings.Get("ToolTipEditTitle");
+            _titleText.ToolTip = new TextBlock { Text = title, MaxWidth = 420, TextWrapping = TextWrapping.Wrap };
             _titleText.Foreground = TextBrush;
         }
 
@@ -2029,7 +2048,7 @@ public sealed partial class PaperWindow : Window
         if (_paper.Type == PaperTypes.Todo)
         {
             var focusedId = CurrentFocusedTodoItemId();
-            var structure = string.Join("|", _paper.Items.Select(i => $"{i.Id}:{i.TodoColumnCount}"));
+            var structure = string.Join("|", _paper.Items.Select(i => $"{i.Id}:{i.TodoColumnCount}:{i.Done}"));
             if (IsKeyboardFocusWithin && structure == _renderedTodoStructure)
             {
                 if (!_pendingSyncVisuals)

@@ -660,14 +660,12 @@ public sealed partial class AppController : IDisposable
 
     public string PaperCapsuleTitle(PaperData paper)
     {
-        if (paper.Type == PaperTypes.Knowledge)
-            return PaperTitles.CleanCustomTitle(PaperTitleText(paper), State.MaxTitleLength);
-        return PaperTitles.CapsuleText(paper, TitleNumberFor(paper));
+        return PaperTitles.CapsuleText(PaperTitleText(paper), State.MaxTitleLength);
     }
 
     public void UpdatePaperTitle(PaperData paper, string title)
     {
-        var cleaned = PaperTitles.CleanCustomTitle(title, paper.Type == PaperTypes.Knowledge ? PaperTitles.MaxTitleLength : State.MaxTitleLength);
+        var cleaned = PaperTitles.CleanCustomTitle(title);
         if (paper.Title == cleaned)
         {
             return;

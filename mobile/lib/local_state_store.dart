@@ -95,10 +95,10 @@ class LocalStateStore {
     final state = await _read();
     final actor = await _installationActor();
     if (state != null) return state..knowledgeActorId = actor;
-    final initial = AppState(knowledgeActorId: actor, papers: [PaperData(paperOrder: 0, title: '我的待办', items: [
+    final initial = AppState(knowledgeActorId: actor, mobileViewMode: 'compact', papers: [PaperData.fromPhone(paperOrder: 0, type: 'todo', title: '我的待办')..items = [
       PaperItem(text: '欢迎使用 PaperTodo 手机端'),
       PaperItem(text: '在设置中配置云同步，与电脑保持一致'),
-    ])]);
+    ]]);
     await _atomicWrite(file, jsonEncode(initial.toJson()));
     return initial;
   });

@@ -316,7 +316,7 @@
     <value>제목 글자 수 제한 늘리기</value>
   </data>
   <data name="SettingsMaxTitleLength" xml:space="preserve">
-    <value>제목 글자 수 제한</value>
+    <value>캡슐 제목 표시 글자 수</value>
   </data>
   <data name="SettingsCapsuleCollapseAll" xml:space="preserve">
     <value>메인 캡슐 표시</value>
@@ -483,7 +483,7 @@ YaHei 또는 DengXian을 선택하면 UI, 트레이, 캡슐, 할 일, 노트 본
     <value>캡슐 줄 위에 메인 캡슐을 표시해 현재 줄을 한 번에 접거나 펼칩니다.</value>
   </data>
   <data name="TipMaxTitleLength" xml:space="preserve">
-    <value>종이 제목과 캡슐에 표시되는 최대 글자 수입니다.</value>
+    <value>캡슐에 표시되는 글자 수만 제한합니다. 전체 제목은 저장됩니다.</value>
   </data>
   <data name="TipStartup" xml:space="preserve">
     <value>Windows 시작 시 PaperTodo를 자동으로 실행합니다.</value>

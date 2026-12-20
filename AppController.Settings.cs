@@ -1179,12 +1179,6 @@ public sealed partial class AppController
 
         State.MaxTitleLength = normalized;
 
-        // Re-clamp existing custom titles to the new limit and refresh everything that shows them.
-        foreach (var paper in State.Papers)
-        {
-            if (paper.Type != PaperTypes.Knowledge) paper.Title = PaperTitles.CleanCustomTitle(paper.Title, normalized);
-        }
-
         foreach (var window in _windows.Values)
         {
             window.RefreshPaperTitle();

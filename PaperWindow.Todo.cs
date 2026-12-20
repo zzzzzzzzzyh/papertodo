@@ -101,13 +101,29 @@ public sealed partial class PaperWindow
         // 记录现有行的ID，用于判断哪些是新增的
         var existingIds = new HashSet<string>(_todoRows.Select(r => (string)r.Tag));
 
+        _appendDraft = null;
+        _appendEditRow = null;
         _todoPanel.Children.Clear();
         _todoEditors.Clear();
         _todoRows.Clear();
         _linkedNoteDropRow = null;
 
+        var append = BuildTodoAppendArea();
+        var completed = _paper.Items.Count(i => i.Done);
         foreach (var item in OrderedItems())
         {
+            if (item.Done && append.Parent == null)
+            {
+                _todoPanel.Children.Add(append);
+                _todoPanel.Children.Add(new TextBlock
+                {
+                    Text = Strings.Format("OutlineCompletedGroup", completed),
+                    Foreground = WeakTextBrush,
+                    FontWeight = FontWeights.SemiBold,
+                    FontSize = 12,
+                    Margin = new Thickness(6, 12, 4, 4)
+                });
+            }
             var isNew = !existingIds.Contains(item.Id);
             var row = BuildTodoRow(item, isNewItem: isNew);
             _todoPanel.Children.Add(row);
@@ -137,8 +153,8 @@ public sealed partial class PaperWindow
         }
         _recentlyMovedItemId = null;
 
-        _todoPanel.Children.Add(BuildTodoAppendArea());
-        _renderedTodoStructure = string.Join("|", _paper.Items.Select(i => $"{i.Id}:{i.TodoColumnCount}"));
+        if (completed == 0) _todoPanel.Children.Add(append);
+        _renderedTodoStructure = string.Join("|", _paper.Items.Select(i => $"{i.Id}:{i.TodoColumnCount}:{i.Done}"));
 
         if (!string.IsNullOrWhiteSpace(targetFocus))
         {
@@ -276,7 +292,62 @@ public sealed partial class PaperWindow
         }), System.Windows.Threading.DispatcherPriority.Input);
     }
 
-    private UIElement BuildTodoAppendArea()
+    // The plus row lives only in the view until the user enters content.
+    private PaperItem? _appendDraft;
+    private Border? _appendEditRow;
+
+    private void BeginAppendDraft()
+    {
+        if (_todoPanel == null) return;
+        if (_appendDraft != null && _todoEditors.ContainsKey(_appendDraft.Id))
+        {
+            FocusTodoItem(_appendDraft.Id);
+            return;
+        }
+
+        var draft = _appendDraft = new PaperItem();
+        var index = _todoPanel.Children.IndexOf(_appendArea!);
+        var row = _appendEditRow = (Border)BuildTodoRow(draft, isNewItem: true);
+        _todoRows.Remove(row);
+        _todoRows.Insert(index, row);
+        _todoPanel.Children.Insert(index, row);
+        var editor = _todoEditors[draft.Id];
+        row.PreviewMouseDown += (_, e) =>
+        {
+            if (e.ChangedButton == MouseButton.Right || !IsDescendantOf(e.OriginalSource as DependencyObject, editor))
+                CommitAppendDraft(draft);
+        };
+        editor.LostKeyboardFocus += (_, _) =>
+        {
+            if (_appendEditRow != row) return;
+            _appendEditRow = null;
+            _appendDraft = null;
+            if (!IsBlank(draft) || draft.Done || draft.TodoColumnCount > 1) return;
+            if (_paper.Items.Remove(draft))
+            {
+                _controller.State.RecordDeletedItem(draft.Id, _paper.Id);
+                NormalizeOrders();
+                _controller.MarkDirty();
+            }
+            _todoEditors.Remove(draft.Id);
+            _todoRows.Remove(row);
+            _todoPanel.Children.Remove(row);
+        };
+        FocusTodoItem(draft.Id);
+    }
+
+    private void CommitAppendDraft(PaperItem item, bool pushUndo = true)
+    {
+        if (_appendDraft != item) return;
+        _appendDraft = null;
+        if (pushUndo) PushUndoSnapshot();
+        _paper.Items = OrderedItems().ToList();
+        _paper.Items.Insert(_paper.Items.Count(i => !i.Done), item);
+        NormalizeOrders();
+        _controller.MarkDirty();
+    }
+
+    private Border BuildTodoAppendArea()
     {
         var metrics = TodoVisualSizes.Metrics(_controller.State.TodoVisualSize);
         var area = new Border
@@ -321,10 +392,7 @@ public sealed partial class PaperWindow
 
         area.MouseLeftButtonDown += (_, e) =>
         {
-            var lastUncompleted = OrderedItems().LastOrDefault(i => !i.Done);
-            var newItem = AddItemAfter(lastUncompleted, "");
-            _pendingFocusItemId = newItem.Id;
-            RebuildTodoRows(newItem.Id);
+            BeginAppendDraft();
             e.Handled = true;
         };
 
@@ -653,6 +721,8 @@ public sealed partial class PaperWindow
 
         text.TextChanged += (_, _) =>
         {
+            if (_appendDraft == item && string.IsNullOrWhiteSpace(text.Text)) return;
+            CommitAppendDraft(item);
             item.Text = text.Text;
             item.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             _paper.UpdatedAt = item.UpdatedAt;
@@ -670,6 +740,7 @@ public sealed partial class PaperWindow
 
         text.LostFocus += (_, _) =>
         {
+            if (_appendEditRow == row || !_paper.Items.Contains(item)) return;
             if (_activeOriginalItemId == item.Id && _activeOriginalText != null && text.Text != _activeOriginalText)
             {
                 var oldText = item.Text;
@@ -1868,6 +1939,13 @@ public sealed partial class PaperWindow
 
     private void HandleTodoKeyDown(KeyEventArgs e, PaperItem item, TodoTextBox box)
     {
+        if (_appendDraft == item && (e.Key == Key.Enter || (e.Key == Key.Back && box.Text.Length == 0)))
+        {
+            Keyboard.ClearFocus();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Back && _suppressTodoBackspaceUntilKeyUp)
         {
             e.Handled = true;
@@ -1941,6 +2019,7 @@ public sealed partial class PaperWindow
         e.CancelCommand();
 
         PushUndoSnapshot();
+        CommitAppendDraft(item, pushUndo: false);
         ReplaceSelection(box, lines[0]);
         item.Text = box.Text;
 
@@ -2488,8 +2567,10 @@ public sealed partial class PaperWindow
 
         ShowAppendAreaAsTrashBin(active: true, hovered: false);
 
+        var draggingDone = _paper.Items.FirstOrDefault(i => i.Id == _todoDrag.ItemId)?.Done;
+        var groupIds = _paper.Items.Where(i => i.Done == draggingDone).Select(i => i.Id).ToHashSet();
         var candidates = _todoRows
-            .Where(row => row.Tag is string id && id != _todoDrag.ItemId)
+            .Where(row => row.Tag is string id && id != _todoDrag.ItemId && groupIds.Contains(id))
             .ToList();
 
         if (candidates.Count == 0)
@@ -2781,7 +2862,7 @@ public sealed partial class PaperWindow
 
         if (!_controller.State.EnableAnimations)
         {
-            ExecuteAutoReorderCompletedItems(itemId, isChecking);
+            ExecuteAutoReorderCompletedItems(itemId);
             return;
         }
 
@@ -2794,61 +2875,22 @@ public sealed partial class PaperWindow
         {
             _autoReorderTimer?.Stop();
             _autoReorderTimer = null;
-            ExecuteAutoReorderCompletedItems(itemId, isChecking);
+            ExecuteAutoReorderCompletedItems(itemId);
         };
         _autoReorderTimer.Start();
     }
 
-    private void ExecuteAutoReorderCompletedItems(string triggerItemId, bool isChecking)
+    private void ExecuteAutoReorderCompletedItems(string triggerItemId)
     {
-        var ordered = OrderedItems().ToList();
-        var triggerItem = ordered.FirstOrDefault(i => i.Id == triggerItemId);
-        if (triggerItem == null)
-        {
-            return;
-        }
-
-        if (isChecking && triggerItem.Done)
-        {
-            var currentIndex = ordered.IndexOf(triggerItem);
-            var lastUncompletedIndex = ordered.FindLastIndex(i => !i.Done);
-            if (currentIndex >= 0 && lastUncompletedIndex > currentIndex)
-            {
-                PushUndoSnapshot();
-                ordered.RemoveAt(currentIndex);
-                ordered.Insert(lastUncompletedIndex, triggerItem);
-
-                _recentlyMovedItemId = triggerItemId;
-                _paper.Items = ordered;
-                NormalizeTodoItems();
-                NormalizeOrders();
-                _controller.MarkDirty();
-                RebuildTodoRows();
-            }
-        }
-        else if (!isChecking && !triggerItem.Done)
-        {
-            var currentIndex = ordered.IndexOf(triggerItem);
-            var firstCompletedIndex = ordered.FindIndex(i => i.Done);
-            if (firstCompletedIndex >= 0 && currentIndex > firstCompletedIndex)
-            {
-                PushUndoSnapshot();
-                ordered.RemoveAt(currentIndex);
-                ordered.Insert(firstCompletedIndex, triggerItem);
-
-                _recentlyMovedItemId = triggerItemId;
-                _paper.Items = ordered;
-                NormalizeTodoItems();
-                NormalizeOrders();
-                _controller.MarkDirty();
-                RebuildTodoRows();
-            }
-        }
+        // Rebuild both groups even for a boundary row or several rapid checks.
+        // The checkbox already owns the undo snapshot.
+        _recentlyMovedItemId = triggerItemId;
+        RebuildTodoRows(CurrentFocusedTodoItemId());
     }
 
     private IEnumerable<PaperItem> OrderedItems()
     {
-        return _paper.Items.OrderBy(i => i.Order).ToList();
+        return _paper.Items.OrderBy(i => i.Done).ThenBy(i => i.Order).ToList();
     }
 
     private void NormalizeTodoItems()

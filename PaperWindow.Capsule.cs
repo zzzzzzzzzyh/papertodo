@@ -484,7 +484,7 @@ public sealed partial class PaperWindow
         var wasDeepCapsulePlaced = HasDeepCapsuleSlotPlacement;
         var expandingFromDeepCapsuleEdge = !collapsed && usesDeepCapsuleMode && wasDeepCapsulePlaced;
         var arrangeDeepCapsulesAfterExpand = expandingFromDeepCapsuleEdge;
-        var keepDeepCapsuleSlotReservation = !collapsed
+        var keepDeepCapsuleSlotReservation = _paper.IsVisible && !collapsed
             && expandingFromDeepCapsuleEdge
             && usesDeepCapsuleMode
             && _controller.State.ShowDeepCapsuleWhileExpanded
@@ -507,7 +507,7 @@ public sealed partial class PaperWindow
             {
                 RebuildTodoRows();
             }
-            if (_controller.State.ShowDeepCapsuleWhileExpanded &&
+            if (_paper.IsVisible && _controller.State.ShowDeepCapsuleWhileExpanded &&
                 _controller.CanPaperDisplayAsCapsule(_paper) &&
                 (expandingFromDeepCapsuleEdge || _controller.State.UseDeepCapsuleMode))
             {
@@ -523,7 +523,7 @@ public sealed partial class PaperWindow
                     Top = clampedY;
                     BeginAnimation(OpacityProperty, null);
                     Opacity = 1.0;
-                    if (!IsVisible)
+                    if (_paper.IsVisible && !IsVisible)
                     {
                         Show();
                     }
@@ -616,7 +616,7 @@ public sealed partial class PaperWindow
                     }
                     BeginAnimation(OpacityProperty, null);
                     Opacity = 1.0;
-                    if (!IsVisible)
+                    if (_paper.IsVisible && !IsVisible)
                     {
                         Show();
                     }

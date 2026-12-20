@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:mobile/main.dart';
 import 'package:mobile/models.dart';
+import 'package:mobile/sync_service.dart';
 
 class WidgetTestPaths extends PathProviderPlatform {
   final String path;
@@ -34,6 +35,46 @@ void main() {
   tearDown(() async {
     PathProviderPlatform.instance = previous;
     await directory.delete(recursive: true);
+  });
+
+  testWidgets('Quick creation skips empty drafts and saves phone notes hidden on desktop', (tester) async {
+    final file = File('${directory.path}/data.json');
+    await tester.runAsync(() => file.writeAsString(jsonEncode(AppState(mobileViewMode: 'compact').toJson())));
+    await tester.pumpWidget(const PaperTodoApp());
+    await finishLoading(tester);
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    expect(find.text('添加新待办...'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无纸片'), findsOneWidget);
+    await tester.tap(find.widgetWithText(Tab, '便签'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 550));
+    await tester.enterText(find.byType(TextField), '速记内容');
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('4 字'), findsOneWidget);
+    await tester.tap(find.byTooltip('撤销'));
+    await tester.pump();
+    expect(find.text('速记内容'), findsNothing);
+    await tester.tap(find.byTooltip('重做'));
+    await tester.pumpAndSettle();
+    expect(find.text('速记内容'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await finishLoading(tester);
+    AppState? saved;
+    SyncManager.loadLocalState().then((value) => saved = value);
+    for (var i = 0; i < 100 && saved == null; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+      await tester.pump();
+    }
+    final paper = saved!.papers.single;
+    expect(paper.content, '速记内容');
+    expect(paper.extraFields['desktopVisibility']['visible'], false);
+    expect(paper.isVisible, isTrue);
   });
 
   testWidgets('Compact mode searches paper content and opens a focused detail view', (tester) async {

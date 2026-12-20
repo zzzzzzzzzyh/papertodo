@@ -625,8 +625,7 @@ public sealed class StateStore
                 : paper.CapsuleMonitorDeviceName.Trim();
             paper.CapsuleMonitorDeviceName = WindowWorkAreaHelper.NormalizeQueueMonitorDeviceName(capsuleMonitorDeviceName);
 
-            paper.Title = PaperTitles.CleanCustomTitle(paper.Title,
-                paper.Type == PaperTypes.Knowledge ? PaperTitles.MaxTitleLength : state.MaxTitleLength);
+            paper.Title = PaperTitles.CleanCustomTitle(paper.Title);
             paper.X = NormalizeCoordinate(paper.X, 120);
             paper.Y = NormalizeCoordinate(paper.Y, 120);
             if (double.IsNaN(paper.TextZoom) || double.IsInfinity(paper.TextZoom) || paper.TextZoom <= 0)
