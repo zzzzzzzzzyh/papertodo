@@ -9,6 +9,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.Animation;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using Hardcodet.Wpf.TaskbarNotification;
@@ -36,15 +37,7 @@ public sealed partial class AppController
 
             RebuildTrayMenu();
         };
-        trayIcon.TrayMouseDoubleClick += (_, _) =>
-        {
-            if (_isExiting)
-            {
-                return;
-            }
-
-            Application.Current.Dispatcher.Invoke(ShowAllPapers);
-        };
+        trayIcon.MenuActivation = PopupActivationMode.LeftOrRightClick;
 
         _trayIcon = trayIcon;
 
@@ -458,6 +451,7 @@ public sealed partial class AppController
         _trayMenu.Items.Add(TrayItem(Strings.Get("KnowledgeNewPaper"), () => CreatePaper(PaperTypes.Knowledge, show: true)));
         _trayMenu.Items.Add(TraySeparator());
 
+        _trayMenu.Items.Add(TraySyncItem());
         _trayMenu.Items.Add(TrayItem(Strings.Get("TraySettings"), ShowSettingsWindow));
         _trayMenu.Items.Add(TrayItem(Strings.Get("TrayOutlineView"), () => SetWindowDisplayMode(WindowDisplayModes.Outline)));
         _trayMenu.Items.Add(TraySeparator());
@@ -523,6 +517,75 @@ public sealed partial class AppController
             }
             _ = Application.Current.Dispatcher.InvokeAsync(action, DispatcherPriority.Background);
         };
+        return item;
+    }
+
+    private MenuItem TraySyncItem()
+    {
+        var worker = SyncWorker;
+        var label = Strings.Get("SyncNowButton");
+        var rotation = new RotateTransform();
+        var icon = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse("M 13,6 A 5.4,5.4 0 1 0 13,10 M 13,2.5 V 6 H 9.5"),
+            Width = 16, Height = 16, Margin = new Thickness(0, 0, 6, 0),
+            StrokeThickness = 1.6, StrokeLineJoin = PenLineJoin.Round,
+            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+            RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = rotation
+        };
+        var status = new TextBlock
+        {
+            FontSize = 11.5, Width = 106, Margin = new Thickness(10, 0, 4, 0),
+            TextAlignment = TextAlignment.Right, TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var row = new DockPanel();
+        row.Children.Add(icon);
+        row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(status);
+        var item = new MenuItem
+        {
+            Style = SharedTrayContentMenuItemStyle, Header = row, StaysOpenOnClick = true
+        };
+        System.Windows.Automation.AutomationProperties.SetName(item, label);
+
+        void Update(bool busy, string message)
+        {
+            var enabled = State.SyncEnabled && worker != null;
+            item.IsEnabled = enabled && !busy;
+            row.Opacity = enabled ? 1 : 0.55;
+            icon.Stroke = busy ? Theme.ActiveBrush : TrayTextBrush;
+            status.Foreground = busy ? Theme.ActiveBrush : TrayWeakTextBrush;
+            status.Text = !enabled ? Strings.Get("TraySyncDisabled")
+                : busy ? Strings.Get("SyncInProgress")
+                : string.IsNullOrWhiteSpace(message) ? Strings.Get("TraySyncIdle") : message;
+            item.ToolTip = enabled && !busy && status.Text != Strings.Get("SyncSuccess") &&
+                !string.IsNullOrWhiteSpace(message) ? message : null;
+            System.Windows.Automation.AutomationProperties.SetItemStatus(item, status.Text);
+            rotation.BeginAnimation(RotateTransform.AngleProperty,
+                busy && State.EnableAnimations && item.IsLoaded
+                    ? new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(850)) { RepeatBehavior = RepeatBehavior.Forever }
+                    : null);
+        }
+
+        // Merging a channel may rebuild the menu mid-sync. Each visible row
+        // observes the worker only for its own lifetime.
+        item.Loaded += (_, _) =>
+        {
+            if (worker != null) worker.SyncStateChanged += Update;
+            Update(worker?.IsSyncing == true, State.LastSyncStatus);
+        };
+        item.Unloaded += (_, _) =>
+        {
+            if (worker != null) worker.SyncStateChanged -= Update;
+            rotation.BeginAnimation(RotateTransform.AngleProperty, null);
+        };
+        item.Click += async (_, _) =>
+        {
+            if (!_isExiting && State.SyncEnabled && worker is { IsSyncing: false })
+                await worker.PerformSyncAsync(isSilent: false);
+        };
+        Update(worker?.IsSyncing == true, State.LastSyncStatus);
         return item;
     }
 

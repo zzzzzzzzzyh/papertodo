@@ -49,16 +49,22 @@ class SyncJson {
         ..remove('paperOrder')
         ..remove('paperOrderUpdatedAt')
         ..remove('desktopVisibility')
-        ..remove('desktopPosition');
+        ..remove('desktopPosition')
+        ..remove('desktopSize');
 
   // Desktop layout is carried through mobile sync without applying it to the
   // phone's interface. Use the same tie-breaks as the Windows merge.
   static void mergeDesktopLayout(PaperData paper, PaperData? local, PaperData? remote) {
-    for (final key in ['desktopVisibility', 'desktopPosition']) {
+    for (final key in ['desktopVisibility', 'desktopPosition', 'desktopSize']) {
       Map? read(PaperData? source) {
         final value = source?.extraFields[key];
         if (value is! Map || value['updatedAt'] is! int || value['updatedAt'] <= 0) return null;
         if (key == 'desktopVisibility') return value['visible'] is bool ? value : null;
+        if (key == 'desktopSize') {
+          final w = value['width'], h = value['height'];
+          return w is num && h is num && w.isFinite && h.isFinite &&
+              w >= 220 && h >= 160 ? value : null;
+        }
         final x = value['xRatio'], y = value['yRatio'];
         return x is num && y is num && x.isFinite && y.isFinite &&
             x >= 0 && x <= 1 && y >= 0 && y <= 1 ? value : null;
@@ -70,6 +76,8 @@ class SyncJson {
       if (a != null && b != null) {
         final tieWins = key == 'desktopVisibility'
             ? b['visible'] == true && a['visible'] == false
+            : key == 'desktopSize'
+            ? b['width'] > a['width'] || b['width'] == a['width'] && b['height'] > a['height']
             : b['xRatio'] > a['xRatio'] || b['xRatio'] == a['xRatio'] && b['yRatio'] > a['yRatio'];
         if (b['updatedAt'] > a['updatedAt'] ||
             b['updatedAt'] == a['updatedAt'] && tieWins) {

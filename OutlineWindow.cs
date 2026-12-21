@@ -47,9 +47,7 @@ public sealed partial class OutlineWindow : Window
         {
             if (e.Key != Key.S || Keyboard.Modifiers != ModifierKeys.Control) return;
             e.Handled = true;
-            FocusManager.SetFocusedElement(this, null);
-            Keyboard.ClearFocus();
-            _controller.SaveNow();
+            SaveAndFinishEditing();
         };
         Title = Strings.Get("OutlineWindowTitle");
         Width = 1080;
@@ -1977,6 +1975,13 @@ public sealed partial class OutlineWindow : Window
         return grid;
     }
 
+    private void SaveAndFinishEditing()
+    {
+        FocusManager.SetFocusedElement(this, null);
+        Keyboard.ClearFocus();
+        _controller.SaveNow();
+    }
+
     private TextBox CreateTodoColumnTextBox(PaperData paper, PaperWindow win, PaperItem item, int colIndex, string initialText)
     {
         var box = new TextBox
@@ -2008,14 +2013,11 @@ public sealed partial class OutlineWindow : Window
             win.RefreshTodoRowsForExternalChange();
         };
 
-        box.KeyDown += (_, e) =>
+        box.PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == Key.Enter && (Keyboard.Modifiers == ModifierKeys.None))
-            {
-                win.AddItemAfter(item, "");
-                RefreshContent();
-                e.Handled = true;
-            }
+            if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.None) return;
+            e.Handled = true;
+            SaveAndFinishEditing();
         };
 
         return box;

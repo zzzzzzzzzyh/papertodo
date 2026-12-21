@@ -477,7 +477,7 @@ YaHei または DengXian を選ぶと、UI、トレイ、カプセル、ToDo、�
     <value>端のカプセルから紙片を開いた後も、端に対応する入口を残します。オフでは、開いている間その入口を一時的に隠します。</value>
   </data>
   <data name="TipCollapseExpandedDeepCapsuleOnClick" xml:space="preserve">
-    <value>端のカプセルから開いた紙片に対して、同じカプセルをもう一度クリックすると紙片を戻します。</value>
+    <value>紙片が背面にあるときは、端のカプセルをクリックすると前面に表示されます。前面にあるときに同じカプセルをクリックすると紙片が戻ります。</value>
   </data>
   <data name="TipCapsuleCollapseAll" xml:space="preserve">
     <value>カプセル列の上部にメインカプセルを表示し、現在の列を一括で折りたたみ／展開します。</value>
@@ -610,6 +610,8 @@ YaHei または DengXian を選ぶと、UI、トレイ、カプセル、ToDo、�
   <data name="SyncTestButton" xml:space="preserve">
     <value>接続テスト</value>
   </data>
+  <data name="TraySyncDisabled" xml:space="preserve"><value>無効</value></data>
+  <data name="TraySyncIdle" xml:space="preserve"><value>未同期</value></data>
   <data name="SyncNowButton" xml:space="preserve">
     <value>今すぐ同期</value>
   </data>

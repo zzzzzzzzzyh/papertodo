@@ -65,6 +65,17 @@ public sealed class KnowledgeAiTests
                     await reader.ReadLineAsync();
                 }
             }
+            // DeepSeek rejects JSON mode before generation if the prompt omits "JSON".
+            using var body = JsonDocument.Parse(packet.ToString());
+            if (body.RootElement.TryGetProperty("response_format", out var format) &&
+                format.GetProperty("type").GetString() == "json_object" &&
+                !body.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!
+                    .Contains("json", StringComparison.OrdinalIgnoreCase))
+            {
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(
+                    "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+                return request + "\n" + packet;
+            }
             var output = Encoding.UTF8.GetBytes(response);
             await stream.WriteAsync(Encoding.ASCII.GetBytes(
                 $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {output.Length}\r\nConnection: close\r\n\r\n"));
@@ -76,6 +87,37 @@ public sealed class KnowledgeAiTests
     }
 
     private static string OpenAiResponse(string content) => JsonSerializer.Serialize(new { choices = new[] { new { message = new { content } } } });
+    [TestMethod]
+    public async Task OutlinePreservesFactsBeyondSplitLimitAndReusesTopics()
+    {
+        var facts = Enumerable.Range(1, 16).Select(i => $"概念{i}：说明{i}").ToArray();
+        var body = "已有分类\r\n" + string.Join("\r\n", facts.Take(8)) + "\r\n\r\n" +
+            string.Join("\n", facts.Skip(8));
+        using var server = new LocalChat(OpenAiResponse("""{"topics":{"2":"已有分类","999":"无效"}}"""));
+        var ops = await KnowledgeAi.OrganizeAsync(server.Preferences,
+            [new("s1", "已有分类"), new("s2", "旧标题", Body: body)], [], CancellationToken.None);
+        Assert.AreEqual("split", ops.Single().Kind);
+        CollectionAssert.AreEqual(facts, ops.Single().Results.Select(r => r.Text).ToArray());
+        Assert.IsTrue(ops.Single().Results.All(r => r.Parent == "s1"));
+    }
+
+    [TestMethod]
+    public async Task MalformedTopicResponseStillPreviewsEverySectionInsideItsParent()
+    {
+        using var server = new LocalChat(OpenAiResponse("broken"));
+        var ops = await KnowledgeAi.OrganizeAsync(server.Preferences,
+            [new("s1", "父级", HasChildren:true), new("s2", "分类甲\n要点一\n\n分类乙\n要点二", Parent:"s1")],
+            [], CancellationToken.None);
+        var paper = new PaperData { KnowledgeNodes = [
+            new() { Id = "a", Title = "父级", Placement = "manual" },
+            new() { Id = "b", ParentId = "a", Placement = "manual" }
+        ] };
+        var plan = KnowledgePaperView.ProjectOrganization(paper, ops, new() { ["s1"]="a", ["s2"]="b" }, null)!;
+        Assert.AreEqual(2, plan.Tree.Children("a").Count);
+        Assert.AreEqual(5, plan.Tree.Nodes.Count);
+        Assert.AreEqual(2, paper.KnowledgeNodes.Count);
+    }
+
     private const string Valid = """
         {"operations":[{"kind":"modify","sources":["s1"],"results":[{"text":"Volatile affects visibility.","parent":"p1"}]}]}
         """;

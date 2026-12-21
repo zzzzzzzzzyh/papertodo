@@ -21,6 +21,7 @@ void main() {
       "desktopPosition":{"xRatio":0.5,"yRatio":0.75,"updatedAt":30}}]}''');
     final remote = SyncJson.parse('''{"papers":[{"id":"n","title":"old text","updatedAt":80,
       "desktopVisibility":{"visible":false,"updatedAt":20},
+      "desktopSize":{"width":425,"height":555,"updatedAt":22},
       "desktopPosition":{"xRatio":0.25,"yRatio":0.15,"updatedAt":15}}]}''');
     final paper = local.papers.single;
     final merged = DataMergeEngine.merge(local, remote).mergedState;
@@ -30,6 +31,8 @@ void main() {
     expect(paper.title, 'local text');
     expect(paper.isVisible, isTrue);
     final wire = SyncJson.paper(paper);
+    expect(wire['desktopSize'], {'width': 425, 'height': 555, 'updatedAt': 22});
+    expect(SyncJson.paperContent(paper).containsKey('desktopSize'), isFalse);
     expect(wire['desktopVisibility'], {'visible': false, 'updatedAt': 20});
     expect(wire['desktopPosition'], {'xRatio': 0.5, 'yRatio': 0.75, 'updatedAt': 30});
   });

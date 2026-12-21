@@ -5,6 +5,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/intl.dart';
 import 'models.dart';
 import 'paper_transition.dart';
+import 'todo_burst.dart';
 import 'notification_service.dart';
 import 'sync_service.dart';
 import 'companion_service.dart';
@@ -1340,6 +1341,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
   }
 
   Widget _buildTodoRow(PaperData paper, PaperItem item) {
+    late BuildContext checkbox;
+    void toggle(bool done) {
+      if (done && !item.done) showTodoBurst(checkbox);
+      _setTodoDone(paper, item, done);
+    }
     final hasDue = item.dueAtLocal != null && item.dueAtLocal!.isNotEmpty;
     final hasLinkedNote = item.linkedNoteId != null && item.linkedNoteId!.isNotEmpty;
 
@@ -1360,7 +1366,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
         _saveAndNotify();
       },
       child: InkWell(
-        onTap: () => _setTodoDone(paper, item, !item.done),
+        onTap: () => toggle(!item.done),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Row(
@@ -1368,14 +1374,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
             children: [
               Padding(
                 padding: const EdgeInsets.only(top: 2),
-                child: Checkbox(
-                  value: item.done,
-                  activeColor: MiuixColors.primary,
-                  checkColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                  side: const BorderSide(color: Color(0xFFC7C7CC), width: 1.5),
-                  onChanged: (val) => _setTodoDone(paper, item, val ?? false),
-                ),
+                child: Builder(builder: (context) {
+                  checkbox = context;
+                  return Checkbox(
+                    value: item.done,
+                    activeColor: MiuixColors.primary,
+                    checkColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                    side: const BorderSide(color: Color(0xFFC7C7CC), width: 1.5),
+                    onChanged: (val) => toggle(val ?? false),
+                  );
+                }),
               ),
               Expanded(
                 child: Padding(

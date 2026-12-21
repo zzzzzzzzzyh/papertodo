@@ -457,7 +457,7 @@ internal sealed partial class KnowledgePaperView : Grid
         var old = _state.Selected;
         _state.Selected = id;
         ScheduleViewSave();
-        if (_state.Mode == "map") _map?.RefreshSelection();
+        if (_state.Mode == "map") _map?.InvalidateVisual();
         else
         {
             foreach (var row in _treeList.Items.OfType<Row>().Where(r => r.Node?.Id == old || r.Node?.Id == id))

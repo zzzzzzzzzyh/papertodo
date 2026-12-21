@@ -145,6 +145,17 @@ public static class DataMergeEngine
         var b = remote?.DesktopVisibility;
         var visibility = b != null && (a == null || b.UpdatedAt > a.UpdatedAt ||
             b.UpdatedAt == a.UpdatedAt && b.Visible && !a.Visible) ? b : a;
+        var size = local?.DesktopSize;
+        if (remote?.DesktopSize is { } other && other.IsValid() &&
+            (size == null || other.UpdatedAt > size.UpdatedAt || other.UpdatedAt == size.UpdatedAt &&
+                (other.Width > size.Width || other.Width == size.Width && other.Height > size.Height)))
+        {
+            size = other;
+            (paper.Width, paper.Height) = (size.Width, size.Height);
+        }
+        if (size == null && local != null && capturePosition != null)
+            size = new(local.Width, local.Height, 1);
+        paper.DesktopSize = size;
         var x = local?.DesktopPosition;
         var y = remote?.DesktopPosition;
         var position = y != null && (x == null || y.UpdatedAt > x.UpdatedAt ||

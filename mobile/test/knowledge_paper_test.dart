@@ -9,6 +9,84 @@ import 'package:mobile/knowledge_tree.dart';
 import 'package:mobile/models.dart';
 
 void main() {
+  test('outline reuses headings and replaces only a complete source', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final payload = jsonDecode(await utf8.decoder.bind(request).join());
+      if (payload['response_format']['type'] == 'json_object' &&
+          !payload['messages'][0]['content']
+              .toString()
+              .toLowerCase()
+              .contains('json')) {
+        request.response.statusCode = HttpStatus.badRequest;
+        await request.response.close();
+        return;
+      }
+      request.response.write(
+        jsonEncode({
+          'choices': [
+            {
+              'message': {'content': '{"topics":{"2":"示例"}}'},
+            },
+          ],
+        }),
+      );
+      await request.response.close();
+    });
+    final client = KnowledgeAi();
+    addTearDown(() async {
+      client.cancel();
+      await server.close(force: true);
+    });
+    final facts = List.generate(16, (i) => '概念$i：说明$i');
+    final source = KnowledgeNode(
+      id: 'long',
+      placement: 'manual',
+      parentId: 'root',
+      content:
+          "示例\r\n${facts.take(8).join('\r\n')}\r\n\r\n${facts.skip(8).join('\n')}",
+    );
+    final paper = PaperData(
+      type: 'knowledge',
+      knowledgeNodes: [
+        KnowledgeNode(id: 'root', title: '父级', placement: 'manual'),
+        KnowledgeNode(
+          id: 'topic',
+          title: '示例',
+          parentId: 'root',
+          placement: 'manual',
+        ),
+        source,
+      ],
+    );
+    final settings = KnowledgePreferences(
+      address: 'http://127.0.0.1:${server.port}',
+      model: 'test',
+      tested: true,
+      aiEnabled: true,
+    );
+    final proposal = await client.suggest(
+      settings,
+      '',
+      KnowledgeAiMode.single,
+      [source],
+      [],
+    );
+    expect(proposal.suggestions.length, facts.length);
+    final partial = PaperData.fromJson(SyncJson.cloneMap(paper.toJson()));
+    proposal.apply(
+      KnowledgeEdit(AppState(), partial),
+      selected: {proposal.suggestions.first},
+    );
+    expect(KnowledgeTree(partial).byId.containsKey('long'), isTrue);
+    final state = AppState();
+    proposal.apply(KnowledgeEdit(state, paper));
+    final tree = KnowledgeTree(paper);
+    expect(tree.byId.containsKey('long'), isFalse);
+    expect(tree.children['topic']!.map((n) => n.content), facts);
+    expect(state.syncTombstones.single.id, 'long');
+  });
+
   test('diagonal panning stays near a visible node in sparse maps', () {
     final geometry = KnowledgeMapGeometry({
       'first': const Rect.fromLTWH(30, 30, 100, 50),

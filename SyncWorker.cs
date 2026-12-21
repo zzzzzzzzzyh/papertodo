@@ -19,6 +19,7 @@ public sealed class SyncWorker : IDisposable
     private CancellationTokenSource? _activeSync;
 
     public event Action<bool, string>? SyncStateChanged;
+    internal bool IsSyncing => _activeSync != null;
 
     public SyncWorker(AppController controller)
     {
@@ -104,14 +105,14 @@ public sealed class SyncWorker : IDisposable
 
         if (!await _syncLock.WaitAsync(0))
         {
-            return new SyncTestResult(false, "Sync already in progress");
+            return new SyncTestResult(false, Strings.Get("SyncInProgress"));
         }
 
         try
         {
-            SyncStateChanged?.Invoke(true, Strings.Get("SyncInProgress"));
             using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             _activeSync = operation;
+            SyncStateChanged?.Invoke(true, Strings.Get("SyncInProgress"));
             var token = operation.Token;
 
             var standard = await RunChannelAsync(SyncChannel.Standard, token);
@@ -196,7 +197,7 @@ public sealed class SyncWorker : IDisposable
         var localJson = SyncProtocol.Serialize(localState, channel);
         var hasUnsharedLayout = localState.Papers.Any(p =>
             (p.Type == PaperTypes.Knowledge) == (channel == SyncChannel.Knowledge) &&
-            (p.DesktopVisibility == null || p.DesktopPosition == null));
+            (p.DesktopVisibility == null || p.DesktopPosition == null || p.DesktopSize == null));
         if (!hasUnsharedLayout && remoteJson != null && provider.Revision.NotModified && localJson == remoteJson) return remoteJson;
         var needUpload = remoteJson == null;
         if (remoteJson == null && channel == SyncChannel.Knowledge && !HasKnowledge(localState))

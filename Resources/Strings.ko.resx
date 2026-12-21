@@ -477,7 +477,7 @@ YaHei 또는 DengXian을 선택하면 UI, 트레이, 캡슐, 할 일, 노트 본
     <value>가장자리 캡슐에서 종이를 연 뒤에도 가장자리에 해당 입구를 남깁니다. 끄면 열려 있는 동안 그 입구를 잠시 숨깁니다.</value>
   </data>
   <data name="TipCollapseExpandedDeepCapsuleOnClick" xml:space="preserve">
-    <value>가장자리 캡슐에서 열린 종이에 대해 같은 캡슐을 다시 클릭하면 종이를 접습니다.</value>
+    <value>종이가 뒤에 있으면 가장자리 캡슐을 클릭해 앞으로 가져옵니다. 종이가 앞에 있을 때 같은 캡슐을 클릭하면 종이가 접힙니다.</value>
   </data>
   <data name="TipCapsuleCollapseAll" xml:space="preserve">
     <value>캡슐 줄 위에 메인 캡슐을 표시해 현재 줄을 한 번에 접거나 펼칩니다.</value>
@@ -610,6 +610,8 @@ YaHei 또는 DengXian을 선택하면 UI, 트레이, 캡슐, 할 일, 노트 본
   <data name="SyncTestButton" xml:space="preserve">
     <value>연결 테스트</value>
   </data>
+  <data name="TraySyncDisabled" xml:space="preserve"><value>사용 안 함</value></data>
+  <data name="TraySyncIdle" xml:space="preserve"><value>동기화 전</value></data>
   <data name="SyncNowButton" xml:space="preserve">
     <value>지금 동기화</value>
   </data>

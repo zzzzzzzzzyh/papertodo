@@ -27,14 +27,14 @@ class _PaperTransitionState extends State<PaperTransition>
     with SingleTickerProviderStateMixin {
   late final _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 540),
-    reverseDuration: const Duration(milliseconds: 440),
+    duration: const Duration(milliseconds: 390),
+    reverseDuration: const Duration(milliseconds: 300),
   );
   // CurvedAnimation keeps the active curve when reversing mid-flight.
   late final _motion = CurvedAnimation(
     parent: _controller,
-    curve: const Cubic(.28, .08, .22, 1),
-    reverseCurve: const Cubic(.28, .06, .26, 1).flipped,
+    curve: const Cubic(.19, .76, .25, 1),
+    reverseCurve: const Cubic(.2, .68, .26, 1).flipped,
   );
   // Preserve the list element and avoid sorting/filtering it on every autosave.
   late Widget _overview;
@@ -169,9 +169,9 @@ class _PaperTransitionState extends State<PaperTransition>
             return Stack(
               fit: StackFit.expand,
               children: [
-                Transform.scale(scale: 1 - .025 * t, child: overview),
+                Transform.scale(scale: 1 - .015 * t, child: overview),
                 if (editor != null) ...[
-                  ColoredBox(color: Colors.black.withValues(alpha: .105 * t)),
+                  ColoredBox(color: Colors.black.withValues(alpha: .075 * t)),
                   Positioned.fromRect(
                     rect: bounds,
                     child: IgnorePointer(

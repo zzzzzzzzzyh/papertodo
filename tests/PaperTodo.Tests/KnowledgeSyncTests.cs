@@ -129,7 +129,9 @@ public sealed class KnowledgeSyncTests
                 "content":"原文 C# 和 JDK 1.8\n原样保留","textVersion":{"a":1},"custom":{"version":3}},
                 {"id":"remove","parentId":"parent","textVersion":{"a":2}}]
                 """);
-            state.Papers.Add(new() { Id = "note", Type = "note" });
+            var title = "跨端同步" + new string('长', 100) + "📝";
+            var size = new PaperDesktopSize(477, 523, 46);
+            state.Papers.Add(new() { Id = "note", Type = "note", Title = title, DesktopSize = size });
             state.Papers.Add(new() { Id = "todo", Items = [new() { Id = "item" }] });
             await File.WriteAllTextAsync(source, SyncProtocol.Serialize(state));
             var start = new ProcessStartInfo(dart)
@@ -141,7 +143,11 @@ public sealed class KnowledgeSyncTests
             var error = process.StandardError.ReadToEndAsync();
             await process.WaitForExitAsync();
             Assert.AreEqual(0, process.ExitCode, await error);
-            var merged = DataMergeEngine.Merge(state, SyncProtocol.Deserialize(await File.ReadAllTextAsync(output))).MergedState;
+            var returned = SyncProtocol.Deserialize(await File.ReadAllTextAsync(output));
+            var note = returned.Papers.Single(p => p.Id == "note");
+            Assert.AreEqual(size, note.DesktopSize);
+            Assert.AreEqual(title, note.Title);
+            var merged = DataMergeEngine.Merge(state, returned).MergedState;
             var paper = merged.Papers.Single(p => p.Id == "knowledge");
             var child = paper.KnowledgeNodes.Single(n => n.Id == "child");
             Assert.AreEqual("原文 C# 和 JDK 1.8\n原样保留\n安卓补充", child.Content);

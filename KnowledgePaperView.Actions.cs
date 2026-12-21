@@ -229,7 +229,10 @@ internal sealed partial class KnowledgePaperView
         }
         if (classify)
         {
-            _ = ClassifyRecordedNodeAsync(node);
+            if (KnowledgeAi.Sections(original).Length > 0)
+                _ = RequestAiAsync([node], null);
+            else
+                _ = ClassifyRecordedNodeAsync(node);
         }
         else if (duplicate != null)
         {

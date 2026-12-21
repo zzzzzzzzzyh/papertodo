@@ -336,14 +336,8 @@ public sealed partial class PaperWindow
                 _isMaybeDragging = false;
                 leftArea.ReleaseMouseCapture();
 
-                try
-                {
-                    ActivateFromCollapsedCapsule();
-                }
-                finally
-                {
-                    ClearCapsuleInteractionKeyboardFocus();
-                }
+                ActivateFromCollapsedCapsule();
+                if (_paper.IsCollapsed) ClearCapsuleInteractionKeyboardFocus();
                 e.Handled = true;
             }
         };
@@ -413,6 +407,21 @@ public sealed partial class PaperWindow
 
         Grid.SetColumn(capsuleClose, 1);
         _capsuleShell.Children.Add(capsuleClose);
+    }
+
+    private void ExpandFromCapsuleClick()
+    {
+        // A silent sync restore may have left ShowActivated false. A user click
+        // should activate the paper, without inheriting the capsule's topmost band.
+        ShowActivated = !_controller.SuppressTopmostForFullscreenForeground;
+        SetCollapsedState(false);
+        if (_paper.IsCollapsed || !IsVisible || _paper.IsPinnedToDesktop) return;
+        RefreshEffectiveTopmost();
+        if (!_controller.SuppressTopmostForFullscreenForeground)
+        {
+            Activate();
+            Focus();
+        }
     }
 
     public void SetCollapsedState(bool collapsed, bool animate = true, bool saveGeometry = true, bool alignExpandedToDockedEdge = false)

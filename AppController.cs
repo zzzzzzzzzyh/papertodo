@@ -1419,6 +1419,15 @@ public sealed partial class AppController : IDisposable
             return;
         }
 
+        if (window is PaperWindow paper)
+        {
+            paper.RefreshEffectiveTopmost();
+            WindowNative.ApplyTopZOrder(paper);
+            paper.Activate();
+            paper.Focus();
+            return;
+        }
+
         var restoreTopmost = window.Topmost;
         window.Topmost = true;
         window.Activate();
@@ -1864,7 +1873,7 @@ public sealed partial class AppController : IDisposable
             mergedState.SyncTombstones.Any(t => t.Type is "knowledgePaper" or "knowledgeNode")) && !EnsureKnowledgeUpgradeBackup())
             throw new InvalidOperationException(Strings.Get("KnowledgeBackupFailed"));
         _store.CreateSyncBackup(State);
-        var oldLayout = State.Papers.ToDictionary(p => p.Id, p => (p.IsVisible, p.DesktopPosition));
+        var oldLayout = State.Papers.ToDictionary(p => p.Id, p => (p.IsVisible, p.DesktopPosition, p.DesktopSize));
         var activeIds = mergedState.Papers.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
         var knowledgeIds = mergedState.Papers.Where(p => p.Type == PaperTypes.Knowledge)
             .ToDictionary(p => p.Id, p => p.KnowledgeNodes.Select(node => node.Id).ToHashSet(StringComparer.Ordinal));
@@ -1897,7 +1906,8 @@ public sealed partial class AppController : IDisposable
         foreach (var paper in State.Papers)
         {
             var existed = oldLayout.TryGetValue(paper.Id, out var previous);
-            var positionChanged = paper.DesktopPosition != null && (!existed || previous.DesktopPosition != paper.DesktopPosition);
+            var positionChanged = paper.DesktopPosition != null && (!existed || previous.DesktopPosition != paper.DesktopPosition)
+                || paper.DesktopSize != null && (!existed || previous.DesktopSize != paper.DesktopSize);
             if (positionChanged) RestoreDesktopPosition(paper, State.Papers.IndexOf(paper));
             if (_windows.TryGetValue(paper.Id, out var win))
             {
@@ -2803,6 +2813,9 @@ public sealed partial class AppController : IDisposable
 
     private static bool RestoreDesktopPosition(PaperData paper, int index)
     {
+        // Clamp only the local window. Keep the requested size intact for larger monitors.
+        if (paper.DesktopSize is { } size && size.IsValid())
+            (paper.Width, paper.Height) = (size.Width, size.Height);
         var rescued = RescuePaperIfOffScreen(paper, index);
         if (paper.DesktopPosition is not { } position || !position.IsValid()) return rescued;
         var point = position.Resolve(WorkAreaForPaper(paper), paper);

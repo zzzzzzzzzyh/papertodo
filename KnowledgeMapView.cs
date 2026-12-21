@@ -10,10 +10,10 @@ namespace PaperTodo;
 
 internal sealed class KnowledgeMapView : FrameworkElement
 {
-    private sealed class MapNode(string id, string label, KnowledgeNode? node, int depth, MapNode? parent)
+    private sealed class MapNode(string id, FormattedText text, KnowledgeNode? node, int depth, MapNode? parent)
     {
         public string Id { get; } = id;
-        public string Label { get; } = label;
+        public FormattedText Text { get; } = text;
         public KnowledgeNode? Node { get; } = node;
         public int Depth { get; } = depth;
         public MapNode? Parent { get; } = parent;
@@ -24,7 +24,6 @@ internal sealed class KnowledgeMapView : FrameworkElement
         public double Height { get; set; }
         public double BranchHeight { get; set; }
         public double Top { get; set; }
-        public FormattedText? Expanded { get; set; }
         public double CenterY { get; set; }
     }
 
@@ -58,7 +57,7 @@ internal sealed class KnowledgeMapView : FrameworkElement
     public void Update(KnowledgeTree tree, string rootTitle)
     {
         _nodes.Clear();
-        var root = new MapNode("", rootTitle, null, 0, null);
+        var root = new MapNode("", Text(rootTitle), null, 0, null);
         _nodes.Add(root);
         var stack = new Stack<(MapNode Parent, KnowledgeNode Node)>();
         if (_state.Focus != null && tree.Nodes.TryGetValue(_state.Focus, out var focus))
@@ -68,7 +67,7 @@ internal sealed class KnowledgeMapView : FrameworkElement
             foreach (var node in tree.Children(null).Reverse()) stack.Push((root, node));
             if (tree.PendingNodes.Count > 0)
             {
-                var pending = new MapNode(PendingId, Strings.Format("KnowledgePending", tree.PendingNodes.Count), null, 1, root)
+                var pending = new MapNode(PendingId, Text(Strings.Format("KnowledgePending", tree.PendingNodes.Count)), null, 1, root)
                     { HasChildren = true };
                 root.Children.Add(pending);
                 _nodes.Add(pending);
@@ -80,7 +79,7 @@ internal sealed class KnowledgeMapView : FrameworkElement
         {
             var (parent, node) = pending;
             var children = tree.Children(node.Id);
-            var current = new MapNode(node.Id, node.DisplayText, node, parent.Depth + 1, parent) { HasChildren = children.Count > 0 };
+            var current = new MapNode(node.Id, Text(node.Text), node, parent.Depth + 1, parent) { HasChildren = children.Count > 0 };
             parent.Children.Add(current);
             _nodes.Add(current);
             if (!_state.MapCollapsed.Contains(node.Id))
@@ -105,18 +104,11 @@ internal sealed class KnowledgeMapView : FrameworkElement
         var widths = new double[_nodes.Max(node => node.Depth) + 1];
         foreach (var node in _nodes)
         {
-            node.Width = Math.Clamp(Text(node.Label).WidthIncludingTrailingWhitespace + (node.HasChildren ? 34 : 20), 70, 238);
-            node.Height = NodeHeight;
-            node.Expanded = null;
-            if (node.Id == _state.Selected && node.Node != null)
-            {
-                var full = Text(node.Node.Text);
-                node.Width = Math.Clamp(full.WidthIncludingTrailingWhitespace + (node.HasChildren ? 34 : 20), 70, 238);
-                full.MaxTextWidth = node.Width - (node.HasChildren ? 31 : 15);
-                full.Trimming = TextTrimming.None;
-                node.Expanded = full;
-                node.Height = Math.Max(NodeHeight, full.Height + 14);
-            }
+            var padding = node.HasChildren ? 34 : 20;
+            node.Width = Math.Clamp(node.Text.WidthIncludingTrailingWhitespace + padding, 70, 238);
+            node.Text.MaxTextWidth = node.Width - padding;
+            node.Text.Trimming = TextTrimming.None;
+            node.Height = Math.Max(NodeHeight, node.Text.Height + 14);
             widths[node.Depth] = Math.Max(widths[node.Depth], node.Width);
         }
         var columns = new double[widths.Length];
@@ -178,14 +170,7 @@ internal sealed class KnowledgeMapView : FrameworkElement
             var isSelected = _state.Selected == node.Id;
             context.DrawRoundedRectangle(isSelected ? Theme.HoverBrush : Theme.SurfaceBrush,
                 isSelected ? selected : line, node.Bounds, 5, 5);
-            var text = node.Expanded ?? Text(node.Label);
-            if (node.Expanded == null)
-            {
-                text.MaxTextWidth = node.Width - (node.HasChildren ? 31 : 15);
-                text.MaxLineCount = 1;
-                text.Trimming = TextTrimming.CharacterEllipsis;
-            }
-            context.DrawText(text, new Point(node.Bounds.Left + 8, node.CenterY - text.Height / 2));
+            context.DrawText(node.Text, new Point(node.Bounds.Left + 8, node.CenterY - node.Text.Height / 2));
             if (node.HasChildren)
             {
                 var glyph = Text(_state.MapCollapsed.Contains(node.Id) ? "▸" : "▾");
@@ -215,27 +200,6 @@ internal sealed class KnowledgeMapView : FrameworkElement
     }
 
     public void ZoomBy(double factor) => ZoomAt(new Point(ActualWidth / 2, ActualHeight / 2), factor);
-    public void RefreshSelection()
-    {
-        if (_nodes.Count == 0) return;
-        var selected = _nodes.Find(node => node.Id == _state.Selected);
-        var previous = selected?.CenterY ?? 0;
-        var previousLeft = selected?.Bounds.Left ?? 0;
-        LayoutNodes();
-        if (selected == null) return;
-        var scale = _state.MapScale;
-        _state.MapY += (previous - selected.CenterY) * scale;
-        _state.MapX += (previousLeft - selected.Bounds.Left) * scale;
-        if (selected.Expanded != null)
-        {
-            var top = selected.Bounds.Top * scale;
-            var bottom = selected.Bounds.Bottom * scale;
-            _state.MapY = Math.Max(8 - top, Math.Min(_state.MapY, ActualHeight - 8 - bottom));
-            _state.MapX = Math.Max(8 - selected.Bounds.Left * scale,
-                Math.Min(_state.MapX, ActualWidth - 8 - selected.Bounds.Right * scale));
-        }
-        Changed();
-    }
 
     private void ZoomAt(Point at, double factor)
     {

@@ -388,6 +388,12 @@ public static class PaperOrdering
 }
 
 public sealed record PaperDesktopVisibility(bool Visible, long UpdatedAt);
+public sealed record PaperDesktopSize(double Width, double Height, long UpdatedAt)
+{
+    public bool IsValid() => UpdatedAt > 0 && double.IsFinite(Width) && double.IsFinite(Height) &&
+        Width >= PaperLayoutDefaults.MinWidth && Height >= PaperLayoutDefaults.MinHeight;
+}
+
 public sealed record PaperDesktopPosition(double XRatio, double YRatio, long UpdatedAt)
 {
     public bool IsValid() => UpdatedAt > 0 && XRatio is >= 0 and <= 1 && YRatio is >= 0 and <= 1;
@@ -430,6 +436,8 @@ public sealed class PaperData
     public PaperDesktopVisibility? DesktopVisibility { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PaperDesktopPosition? DesktopPosition { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PaperDesktopSize? DesktopSize { get; set; }
     public string Type { get; set; } = PaperTypes.Todo;
     public string Title { get; set; } = "";
 

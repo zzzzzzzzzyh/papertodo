@@ -9,7 +9,6 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
-using System.Windows.Media.Imaging;
 using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
 using Button = System.Windows.Controls.Button;
@@ -732,18 +731,22 @@ public sealed partial class PaperWindow : Window
         PreviewKeyDown += OnWindowPreviewKeyDown;
         PreviewMouseLeftButtonDown += (_, e) =>
         {
-            if (_appendEditRow != null && !IsDescendantOf(e.OriginalSource as DependencyObject, _appendEditRow))
-                Keyboard.ClearFocus();
+            if (ActiveEditor() is { } editor && !IsDescendantOf(e.OriginalSource as DependencyObject, editor))
+                SaveAndFinishEditing();
         };
         PreviewKeyUp += OnWindowPreviewKeyUp;
         SourceInitialized += (_, _) =>
         {
+            (PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource)?.AddHook(TrackInteractiveSize);
             UpdateWindowSwitcherVisibility();
             RefreshDesktopPinState();
         };
         Activated += (_, _) => _controller.RefreshFloatingSurfaceZOrder();
         Deactivated += (_, _) =>
         {
+            if (!_closeForReal && !IsClosed && (ActiveEditor() != null || FocusManager.GetFocusedElement(this) != null)
+                && _noteBox?.ContextMenu?.IsOpen != true)
+                SaveAndFinishEditing();
             if (_todoDrag != null)
             {
                 EndTodoMouseDrag(commit: false);
@@ -756,29 +759,48 @@ public sealed partial class PaperWindow : Window
         };
         Closing += OnClosing;
         Closed += (_, _) => IsClosed = true;
+    }
 
-        if (_paper.Type == PaperTypes.Note)
+    // Track only native interactive resizing. Programmatic monitor/DPI changes,
+    // capsule animations and remote layout restores must not advance the clock.
+    private (double Width, double Height)? _resizeStart;
+    private IntPtr TrackInteractiveSize(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int enterSizeMove = 0x0231, exitSizeMove = 0x0232;
+        if (message == enterSizeMove && !_paper.IsCollapsed && !SuppressGeometrySave)
+            _resizeStart = (_paper.Width, _paper.Height);
+        if (message == exitSizeMove && _resizeStart is { } start)
         {
-            PreviewMouseLeftButtonDown += (s, e) =>
+            _resizeStart = null;
+            if (!_paper.IsCollapsed && !SuppressGeometrySave && !_isApplyingCollapsedState)
             {
-                if (_noteBox != null && _noteBox.IsFocused)
+                SaveGeometryIfAllowed();
+                if (start != (_paper.Width, _paper.Height))
                 {
-                    var clicked = e.OriginalSource as DependencyObject;
-                    if (!IsDescendantOf(clicked, _noteBox))
-                    {
-                        ExitNoteEditor();
-                    }
+                    var revision = SyncChangeTracker.NextDesktopRevision(_paper.DesktopSize?.UpdatedAt ?? 0,
+                        DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                    _paper.DesktopSize = new(_paper.Width, _paper.Height, revision);
+                    _controller.RecordDesktopPosition(_paper);
+                    _controller.MarkDirty();
                 }
-            };
+            }
         }
+        return IntPtr.Zero;
+    }
+
+    private FrameworkElement? ActiveEditor()
+    {
+        if (_isEditingTitle) return _titleEditBox;
+        if (_noteBox is { IsKeyboardFocusWithin: true } or { IsPreviewMode: false }) return _noteBox;
+        return IsKeyboardFocusWithin && Keyboard.FocusedElement is TextBox editor ? editor : null;
     }
 
     private void SaveAndFinishEditing()
     {
         if (_isEditingTitle) CommitTitleEdit();
         FocusManager.SetFocusedElement(this, null);
-        Keyboard.ClearFocus();
-        ExitNoteEditor();
+        if (IsKeyboardFocusWithin) Keyboard.ClearFocus();
+        _showNotePreview?.Invoke();
         _controller.SaveNow();
     }
 
@@ -1364,7 +1386,7 @@ public sealed partial class PaperWindow : Window
         if (_paper.Type is PaperTypes.Todo or PaperTypes.Note or PaperTypes.Knowledge)
         {
             _desktopPinButton = DesktopPinIconButton(
-                _paper.AlwaysOnTop ? "assets/icons/unpin.png" : "assets/icons/pin.png",
+                _paper.AlwaysOnTop,
                 Strings.Get(_paper.AlwaysOnTop ? "Unpin" : "Pin"));
             _desktopPinButton.Click += (_, _) => ToggleTopmost();
             buttons.Children.Add(_desktopPinButton);
@@ -1873,7 +1895,7 @@ public sealed partial class PaperWindow : Window
             return;
         }
 
-        _desktopPinUnlockButton = DesktopPinIconButton("assets/icons/unpin.png", Strings.Get("DesktopPinUnlockButton"));
+        _desktopPinUnlockButton = DesktopPinIconButton(true, Strings.Get("DesktopPinUnlockButton"));
         _desktopPinUnlockButton.Width = 30;
         _desktopPinUnlockButton.Height = 26;
         _desktopPinUnlockButton.Click += (_, _) => _controller.SetPaperPinnedToDesktop(_paper, false);
@@ -1916,7 +1938,7 @@ public sealed partial class PaperWindow : Window
 
         if (_desktopPinUnlockButton != null)
         {
-            SetDesktopPinIcon(_desktopPinUnlockButton, "assets/icons/unpin.png", Strings.Get("DesktopPinUnlockButton"));
+            SetDesktopPinIcon(_desktopPinUnlockButton, true, Strings.Get("DesktopPinUnlockButton"));
             _desktopPinUnlockButton.Foreground = TextBrush;
             _desktopPinUnlockButton.FontFamily = AppTypography.UiFontFamily;
         }
@@ -1986,10 +2008,7 @@ public sealed partial class PaperWindow : Window
             return;
         }
 
-        var iconPath = _paper.AlwaysOnTop ? "assets/icons/unpin.png" : "assets/icons/pin.png";
-        var tooltip = Strings.Get(_paper.AlwaysOnTop ? "Unpin" : "Pin");
-        SetDesktopPinIcon(_desktopPinButton, iconPath, tooltip);
-        _desktopPinButton.Opacity = _paper.AlwaysOnTop ? 1.0 : 0.72;
+        SetDesktopPinIcon(_desktopPinButton, _paper.AlwaysOnTop, Strings.Get(_paper.AlwaysOnTop ? "Unpin" : "Pin"));
     }
 
     public void RefreshPaperTitle()
@@ -2517,7 +2536,7 @@ public sealed partial class PaperWindow : Window
         };
     }
 
-    private static Button DesktopPinIconButton(string resourcePath, string tooltip)
+    private static Button DesktopPinIconButton(bool filled, string tooltip)
     {
         var button = new Button
         {
@@ -2531,19 +2550,25 @@ public sealed partial class PaperWindow : Window
             Cursor = Cursors.Hand,
             Style = SharedIconButtonStyle
         };
-        SetDesktopPinIcon(button, resourcePath, tooltip);
+        SetDesktopPinIcon(button, filled, tooltip);
         return button;
     }
 
-    private static void SetDesktopPinIcon(Button button, string resourcePath, string tooltip)
+    private static readonly Geometry PinShape = Geometry.Parse(
+        "M 4.5,1.5 H 11.5 V 3 L 10.5,4 V 7 L 13,9.5 V 10 H 3 V 9.5 L 5.5,7 V 4 L 4.5,3 Z M 8,10 V 15");
+
+    private static void SetDesktopPinIcon(Button button, bool filled, string tooltip)
     {
+        var brush = filled ? Theme.ActiveBrush : WeakTextBrush;
         button.ToolTip = tooltip;
-        button.Content = new Image
+        System.Windows.Automation.AutomationProperties.SetName(button, tooltip);
+        button.Content = new System.Windows.Shapes.Path
         {
-            Width = 15,
-            Height = 15,
-            Stretch = Stretch.Uniform,
-            Source = new BitmapImage(new Uri($"pack://application:,,,/{resourcePath}", UriKind.Absolute))
+            Width = 16, Height = 16, Data = PinShape,
+            Stroke = brush, Fill = filled ? brush : null, StrokeThickness = 1.4,
+            StrokeLineJoin = PenLineJoin.Round, StrokeEndLineCap = PenLineCap.Round,
+            RenderTransform = new RotateTransform(35, 8, 8),
+            IsHitTestVisible = false
         };
     }
 

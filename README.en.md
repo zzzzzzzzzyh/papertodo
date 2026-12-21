@@ -150,8 +150,7 @@ PaperTodo has no main window. The tray icon is the only global entry point.
 
 ### Tray Actions
 
-- **Double-click tray icon** - Show and bring back all papers.
-- **Right-click tray icon** - Open the menu. The current version is shown at the top.
+- **Left-click or right-click the tray icon** - Open the menu to show all papers or sync now when sync is enabled. Windows PCs share paper size, relative position and visibility.
 - **Settings** - Open the settings window for theme, color scheme, Markdown parsing, startup, title bar buttons, linked notes, and capsule options.
 - **Delete paper** - Click the `×` on the right side of a paper row, then choose Confirm or Cancel.
 

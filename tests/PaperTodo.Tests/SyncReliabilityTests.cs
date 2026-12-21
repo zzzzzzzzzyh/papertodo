@@ -7,6 +7,26 @@ namespace PaperTodo.Tests;
 public class SyncReliabilityTests
 {
     [TestMethod]
+    public void SizeSurvivesLegacyPeersAndLongTitlesRoundTrip()
+    {
+        var title = "跨设备" + new string('文', 100) + "📝";
+        var local = new AppState { Papers = [new() { Id = "n", Title = title, UpdatedAt = 90 }] };
+        var tracker = new SyncChangeTracker();
+        tracker.Capture(local);
+        local.Papers[0].DesktopSize = new(450, 530, 42);
+        Assert.IsTrue(tracker.Update(local));
+        Assert.AreEqual(90L, local.Papers[0].UpdatedAt);
+        var wire = SyncProtocol.Deserialize(SyncProtocol.Serialize(local));
+        var older = new AppState { Papers = [new() { Id = "n", Title = title[..6], UpdatedAt = 10 }] };
+        var received = DataMergeEngine.Merge(older, wire).MergedState.Papers.Single();
+        Assert.AreEqual((450d, 530d), (received.Width, received.Height));
+        Assert.AreEqual(title, received.Title);
+        Assert.IsNull(older.Papers[0].DesktopSize);
+        Assert.AreEqual(local.Papers[0].DesktopSize,
+            DataMergeEngine.Merge(local, older).MergedState.Papers.Single().DesktopSize);
+    }
+
+    [TestMethod]
     public void DesktopLayoutMergesSeparatelyAndResolvesAgainstTheReceivingWorkArea()
     {
         var localPaper = new PaperData { Id = "note", Title = "local edit", UpdatedAt = 90, Width = 280, Height = 360 };

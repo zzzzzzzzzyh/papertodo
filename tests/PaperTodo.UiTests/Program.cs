@@ -19,11 +19,26 @@ internal static class Program
         Dispatcher.PushFrame(frame);
     }
 
-    static T? FindControl<T>(DependencyObject element) where T : DependencyObject
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    static void PressEnter(TextBox editor)
     {
-        if (element is T match) return match;
+        editor.Focus();
+        Pump();
+        var key = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+            PresentationSource.FromVisual(editor)!, Environment.TickCount, System.Windows.Input.Key.Enter)
+            { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+        editor.RaiseEvent(key);
+        Pump();
+        Check(key.Handled && !editor.IsKeyboardFocusWithin, "Enter ends editing and clears the caret");
+    }
+
+    static T? FindControl<T>(DependencyObject element, Func<T, bool>? matches = null) where T : DependencyObject
+    {
+        if (element is T match && (matches == null || matches(match))) return match;
         return LogicalTreeHelper.GetChildren(element).OfType<DependencyObject>()
-            .Select(FindControl<T>).FirstOrDefault(child => child != null);
+            .Select(child => FindControl(child, matches)).FirstOrDefault(child => child != null);
     }
     [STAThread]
     static int Main(string[] args)
@@ -79,6 +94,18 @@ internal static class Program
             Check(saved.Papers[0].Title == "local" && saved.Papers[0].X == 345 && saved.Papers[0].Width == 420, "title and geometry reach disk after sync");
             Check(saved.Papers[1].Items.Any(i => i.Text == "added after sync"), "actual todo insertion reaches disk after sync");
 
+            controller.ShowPaper(note);
+            Pump();
+            editor.SetPreviewMode(false);
+            editor.TextArea.Focus();
+            Pump();
+            Check(editor.IsKeyboardFocusWithin, "note editor has a caret before switching cards");
+            controller.ShowPaper(todo);
+            todoWindow.Activate();
+            Pump();
+            Check(!editor.IsKeyboardFocusWithin && editor.IsPreviewMode,
+                "switching cards ends note editing and hides the caret");
+
             var knowledge = controller.CreatePaper(PaperTypes.Knowledge, show: true)!;
             var knowledgeWindow = controller.GetOrCreatePaperWindow(knowledge);
             knowledgeWindow.Show();
@@ -87,10 +114,13 @@ internal static class Program
             foreach (var window in new[] { knowledgeWindow, noteWindow, todoWindow })
             {
                 var pin = (Button)typeof(PaperWindow).GetField("_desktopPinButton", Private)!.GetValue(window)!;
+                Check(pin.Content is System.Windows.Shapes.Path { Fill: null }, "the unpinned icon is hollow");
                 pin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(window.Topmost, "the title-bar pin enables always-on-top");
+                Check(window.Topmost && pin.Content is System.Windows.Shapes.Path { Fill: not null },
+                    "the title-bar pin fills when always-on-top is enabled");
                 pin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Check(!window.Topmost, "the title-bar pin releases always-on-top");
+                Check(!window.Topmost && pin.Content is System.Windows.Shapes.Path { Fill: null },
+                    "releasing always-on-top restores the hollow pin");
             }
             var knowledgeView = (Grid)typeof(PaperWindow).GetField("_knowledgeView", Private)!.GetValue(knowledgeWindow)!;
             var viewType = knowledgeView.GetType();
@@ -156,7 +186,7 @@ internal static class Program
                         $"knowledge provider text and dropdown palette follow the {mode} theme");
                 }
                 Check(!knowledgeWindow.IsEnabled && settingsWindow.IsEnabled, "knowledge settings only disable the paper owner");
-                typeof(PaperWindow).GetMethod("ActivateFromDeepCapsuleSlot", Private)!.Invoke(knowledgeWindow, null);
+                typeof(PaperWindow).GetMethod("ActivateFromDeepCapsuleSlot", Private)!.Invoke(knowledgeWindow, [true]);
                 Check(settingsWindow.Topmost && !knowledge.IsCollapsed, "the deep capsule brings open settings forward without collapsing the paper");
             }
             finally
@@ -178,14 +208,17 @@ internal static class Program
             var map = body.Content!;
             var mapNodes = (System.Collections.IEnumerable)map.GetType().GetField("_nodes", Private)!.GetValue(map)!;
             var parentVisual = mapNodes.Cast<object>().Single(n => (string)n.GetType().GetProperty("Id")!.GetValue(n)! == firstNode.Id);
-            double ParentHeight() => ((Rect)parentVisual.GetType().GetProperty("Bounds")!.GetValue(parentVisual)!).Height;
-            var compactHeight = ParentHeight();
+            Rect ParentBounds() => (Rect)parentVisual.GetType().GetProperty("Bounds")!.GetValue(parentVisual)!;
+            var initialBounds = ParentBounds();
+            var parentText = (System.Windows.Media.FormattedText)parentVisual.GetType().GetProperty("Text")!.GetValue(parentVisual)!;
+            Check(initialBounds.Height > 33 && parentText.Trimming == TextTrimming.None &&
+                initialBounds.Height >= parentText.Height + 14, "unselected map nodes show all lines on first layout");
             viewType.GetMethod("SetSelection", Private)!.Invoke(knowledgeView, [firstNode.Id]);
             Pump();
-            Check(ParentHeight() > compactHeight, "selected multiline map node expands beyond its first line");
+            Check(ParentBounds() == initialBounds, "selecting a multiline node keeps its position and size");
             viewType.GetMethod("SetSelection", Private)!.Invoke(knowledgeView, [child.Id]);
             Pump();
-            Check(ParentHeight() == compactHeight, "previous map node folds back when selection changes");
+            Check(ParentBounds() == initialBounds, "switching nodes keeps the previous node fully expanded");
             ((Button)((WrapPanel)header.Children[0]).Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Pump();
             Check(body.Content is ListBox { SelectedItem: not null }, "switching back to the tree retains node selection");
@@ -332,12 +365,20 @@ internal static class Program
             undoStack.Undo();
             Check(outlineEditor.Text == originalText, "undo works after preview and theme change");
             undoStack.Redo();
+            typeof(OutlineWindow).GetField("_selectedPaperId", Private)!.SetValue(outline, todo.Id);
+            outline.RefreshContent();
+            Pump();
+            var column = FindControl<TextBox>(outline, box => box.Text == "extra")!;
+            column.Text = "edited column";
+            PressEnter(column);
+            Check(todo.Items.Count == 2 && todo.Items[0].TodoExtraColumns[0] == "edited column",
+                "outline Enter keeps the column edit without appending a task");
             outline.Close();
             controller.State.WindowDisplayMode = WindowDisplayModes.Cards;
             controller.ShowPaper(todo, activate: false);
             Pump();
             var desktopIncoming = new AppState { Papers = [
-                new() { Id = todo.Id, DesktopVisibility = new(false, 100), DesktopPosition = new(0.8, 0.7, 100) }
+                new() { Id = todo.Id, DesktopVisibility = new(false, 100), DesktopPosition = new(0.8, 0.7, 100), DesktopSize = new(426, 388, 100) }
             ] };
             desktopIncoming.Papers[0].UpdatedAt = 0;
             controller.ApplySyncMergeResult(DataMergeEngine.Merge(controller.State, desktopIncoming).MergedState);
@@ -349,12 +390,61 @@ internal static class Program
             Pump();
             Check(todoWindow.IsVisible && Math.Abs(todoWindow.Left - hiddenPosition.X) < 1 && Math.Abs(todoWindow.Top - hiddenPosition.Y) < 1,
                 "cloud layout reopens the same paper window at the resolved position");
+            Check(Math.Abs(todoWindow.Width - 426) < 1 && Math.Abs(todoWindow.Height - 388) < 1,
+                "hidden paper restores synced size on show");
             var tray = (ContextMenu)typeof(AppController).GetMethod("CreateTrayMenu", Private)!.Invoke(controller, null)!;
             typeof(AppController).GetField("_trayMenu", Private)!.SetValue(controller, tray);
             typeof(AppController).GetMethod("RebuildTrayMenu", Private)!.Invoke(controller, null);
+            MenuItem SyncItem() => tray.Items.OfType<MenuItem>().Single(i =>
+                System.Windows.Automation.AutomationProperties.GetName(i) == Strings.Get("SyncNowButton"));
+            Check(!SyncItem().IsEnabled && SyncItem().StaysOpenOnClick,
+                "tray sync stays open and is disabled until configured");
+            using (var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))
+            {
+                listener.Start();
+                controller.State.SyncProvider = SyncProviders.WebDav;
+                controller.State.SyncWebDavUrl = $"http://{listener.LocalEndpoint}";
+                controller.State.SyncEnabled = true;
+                controller.State.SyncOnChange = false;
+                controller.State.EnableAnimations = true;
+                typeof(AppController).GetMethod("RebuildTrayMenu", Private)!.Invoke(controller, null);
+                tray.IsOpen = true;
+                Pump();
+                var sync = SyncItem();
+                var icon = FindControl<System.Windows.Shapes.Path>(sync)!;
+                typeof(MenuItem).GetMethod("OnClick", Private)!.Invoke(sync, null);
+                Pump();
+                Check(tray.IsOpen && !sync.IsEnabled && icon.RenderTransform.HasAnimatedProperties &&
+                    sync.ToolTip == null && System.Windows.Automation.AutomationProperties.GetItemStatus(sync) == Strings.Get("SyncInProgress"), "manual sync spins in the open menu and prevents repeat clicks");
+                typeof(AppController).GetMethod("RebuildTrayMenu", Private)!.Invoke(controller, null);
+                Pump();
+                sync = SyncItem();
+                icon = FindControl<System.Windows.Shapes.Path>(sync)!;
+                Check(!sync.IsEnabled && icon.RenderTransform.HasAnimatedProperties, "rebuilt menu reflects in-flight sync");
+                controller.SyncWorker!.OnSyncConfigChanged();
+                var deadline = Environment.TickCount64 + 5000;
+                while (!sync.IsEnabled && Environment.TickCount64 < deadline) { Pump(); Thread.Sleep(5); }
+                Check(sync.IsEnabled && tray.IsOpen && !icon.RenderTransform.HasAnimatedProperties &&
+                    System.Windows.Automation.AutomationProperties.GetItemStatus(sync) == Strings.Get("SyncCancelled"), "sync completion stops rotation and shows status inline");
+                tray.IsOpen = false;
+                controller.State.SyncEnabled = false;
+                controller.State.SyncWebDavUrl = "";
+                controller.SyncWorker.OnSyncConfigChanged();
+                controller.State.EnableAnimations = false;
+                controller.State.SyncOnChange = true;
+                Pump();
+            }
             var groups = tray.Items.OfType<MenuItem>().Where(i => i.HasItems).ToList();
             Check(groups.Count == 3 && groups.Sum(group => group.Items.Count) == controller.State.Papers.Count,
                 "tray menu groups all papers by type");
+            var nativeSize = typeof(PaperWindow).GetMethod("TrackInteractiveSize", Private)!;
+            nativeSize.Invoke(todoWindow, new object[] { IntPtr.Zero, 0x0231, IntPtr.Zero, IntPtr.Zero, false });
+            todoWindow.Width = 467;
+            todoWindow.Height = 411;
+            Pump();
+            nativeSize.Invoke(todoWindow, new object[] { IntPtr.Zero, 0x0232, IntPtr.Zero, IntPtr.Zero, false });
+            Check(todo.DesktopSize is { Width: 467, Height: 411, UpdatedAt: > 100 },
+                "resizing a normal card publishes its new dimensions");
             var longTitle = "长标题" + new string('文', 100);
             controller.UpdatePaperTitle(todo, longTitle);
             controller.SaveNow(sync: true, notifySync: false);
@@ -364,13 +454,17 @@ internal static class Program
 
             todoWindow.Activate();
             var panel = (StackPanel)typeof(PaperWindow).GetField("_todoPanel", Private)!.GetValue(todoWindow)!;
+            var todoEditor = FindControl<TodoTextBox>(panel.Children[0])!;
+            todoEditor.Text = "edited task";
+            PressEnter(todoEditor);
+            Check(todo.Items.Count == 2 && todo.Items.Any(t => t.Text == "edited task"),
+                "card Enter retains edits without appending another task");
             typeof(PaperWindow).GetMethod("BeginAppendDraft", Private)!.Invoke(todoWindow, null);
             Pump();
             var draftBox = (TextBox)System.Windows.Input.Keyboard.FocusedElement;
             draftBox.Text = "   ";
             Check(todo.Items.Count == 2, "empty plus drafts never enter the data model");
-            typeof(PaperWindow).GetMethod("SaveAndFinishEditing", Private)!.Invoke(todoWindow, null);
-            Pump();
+            PressEnter(draftBox);
             Check(!draftBox.IsKeyboardFocusWithin && panel.Children.Count == 3, "save ends editing and removes an empty draft");
             FindControl<CheckBox>(panel.Children[0])!.IsChecked = true;
             Pump();
@@ -387,6 +481,110 @@ internal static class Program
             controller.State.UseCapsuleMode = true;
             todoWindow.SetCollapsedState(true, animate: false);
             Check(todo.IsCollapsed, "the todo paper collapses");
+            typeof(PaperWindow).GetMethod("ActivateFromCollapsedCapsule", Private)!.Invoke(todoWindow, null);
+            Pump();
+            Check(!todo.IsCollapsed && !NativeTopmost() && todoWindow.IsActive,
+                "ordinary capsule activation does not keep the paper pinned");
+            todoWindow.SetCollapsedState(true, animate: false);
+            controller.State.UseDeepCapsuleMode = true;
+            controller.State.ShowDeepCapsuleWhileExpanded = true;
+            controller.State.CollapseExpandedDeepCapsuleOnClick = true;
+            controller.ArrangeDeepCapsules();
+            Pump();
+            var edgeHost = (Window)typeof(PaperWindow).GetField("_deepCapsuleSlotHost", Private)!.GetValue(todoWindow)!;
+            var edgeHandle = new System.Windows.Interop.WindowInteropHelper(edgeHost).Handle;
+            // WM_MOUSEACTIVATE for a left click in the client area must return MA_NOACTIVATE.
+            Check(SendMessage(edgeHandle, 0x0021, edgeHandle, new IntPtr((0x0201 << 16) | 1)) == new IntPtr(3),
+                "the edge accepts left clicks without taking foreground activation");
+            void ClickEdge(Action? duringPress = null)
+            {
+                var area = (Border)typeof(PaperWindow).GetField("_deepCapsuleSlotLeftArea", Private)!.GetValue(todoWindow)!;
+                void Send(RoutedEvent routedEvent)
+                {
+                    area.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
+                        System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left)
+                        { RoutedEvent = routedEvent });
+                }
+                Send(UIElement.PreviewMouseLeftButtonDownEvent);
+                duringPress?.Invoke();
+                Send(UIElement.PreviewMouseLeftButtonUpEvent);
+                Pump();
+            }
+            bool NativeTopmost() => (bool)typeof(PaperWindow).Assembly.GetType("PaperTodo.WindowNative")!
+                .GetMethod("IsTopmost")!.Invoke(null, [todoWindow])!;
+            todoWindow.ShowActivated = false;
+            ClickEdge();
+            Check(!todoWindow.Topmost && !NativeTopmost(), "expanded paper leaves the topmost band immediately");
+            Check(!todo.IsCollapsed && todoWindow.IsActive && todoWindow.HasExpandedDeepCapsuleSlotReservation,
+                "opening from the edge activates the paper and keeps its slot");
+            controller.ShowPaper(note);
+            noteWindow.Activate();
+            noteWindow.Focus();
+            Pump();
+            Check(!todoWindow.IsActive && noteWindow.IsActive, "another paper takes the foreground");
+            ClickEdge();
+            Check(!todo.IsCollapsed && todoWindow.IsActive && todoWindow.HasExpandedDeepCapsuleSlotReservation,
+                "edge click brings a background paper forward without retracting it");
+            ClickEdge(() =>
+            {
+                // The slot is a separate window. Capture/focus changes after
+                // mouse-down must not turn a retract click into another raise.
+                noteWindow.Activate();
+                noteWindow.Focus();
+            });
+            Check(todo.IsCollapsed, "edge click retracts a paper that was in front on mouse-down");
+            ClickEdge();
+            todoWindow.WindowState = WindowState.Minimized;
+            Pump();
+            ClickEdge();
+            Check(!todo.IsCollapsed && todoWindow.WindowState == WindowState.Normal,
+                "edge click restores a minimized paper instead of retracting it");
+            controller.State.CollapseExpandedDeepCapsuleOnClick = false;
+            ClickEdge();
+            Check(!todo.IsCollapsed && !NativeTopmost(), "raising a paper does not temporarily pin it");
+            todoWindow.SetCollapsedState(true, animate: false);
+            todoWindow.ShowActivated = false;
+            ClickEdge();
+            Check(todoWindow.IsActive && !NativeTopmost(), "edge activation also works with retraction disabled");
+            todoWindow.SetCollapsedState(true, animate: false);
+            controller.State.EnableAnimations = true;
+            ClickEdge();
+            noteWindow.Activate();
+            noteWindow.Focus();
+            var transition = typeof(PaperWindow).GetField("_isApplyingCollapsedState", Private)!;
+            void WaitForTransition()
+            {
+                var end = Environment.TickCount64 + 3000;
+                while ((bool)transition.GetValue(todoWindow)! && Environment.TickCount64 < end) { Pump(); Thread.Sleep(10); }
+                Pump();
+                if ((bool)transition.GetValue(todoWindow)!) throw new TimeoutException("Capsule animation timed out");
+            }
+            WaitForTransition();
+            Check(noteWindow.IsActive && !NativeTopmost(),
+                "switching windows during expansion does not require clicking the paper first");
+            controller.State.CollapseExpandedDeepCapsuleOnClick = true;
+            ClickEdge();
+            WaitForTransition();
+            Check(todoWindow.IsActive && !todo.IsCollapsed, "background paper comes forward with animations enabled");
+            for (var i = 0; i < 2; i++)
+            {
+                ClickEdge();
+                WaitForTransition();
+                Check(todo.IsCollapsed && !todoWindow.IsVisible && todoWindow.IsDeepCapsuleSlotVisible,
+                    "animated retraction leaves only the edge capsule visible");
+                ClickEdge();
+                WaitForTransition();
+                Check(!todo.IsCollapsed && todoWindow.IsActive && todoWindow.IsDeepCapsuleSlotVisible,
+                    "animated expansion leaves the paper ready for another edge click");
+            }
+            controller.State.EnableAnimations = false;
+            var sticky = (Button)typeof(PaperWindow).GetField("_desktopPinButton", Private)!.GetValue(todoWindow)!;
+            sticky.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            todoWindow.SetCollapsedState(true, animate: false);
+            ClickEdge();
+            Check(todoWindow.Topmost && NativeTopmost(), "a deliberately pinned paper stays pinned after expansion");
+            sticky.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            todoWindow.SetCollapsedState(true, animate: false);
             controller.TogglePaperVisibility(todo);
             Pump();
             Check(!todo.IsVisible && !todoWindow.HasVisibleSurface, "hiding a capsule does not reopen its window");

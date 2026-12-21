@@ -1939,7 +1939,14 @@ public sealed partial class PaperWindow
 
     private void HandleTodoKeyDown(KeyEventArgs e, PaperItem item, TodoTextBox box)
     {
-        if (_appendDraft == item && (e.Key == Key.Enter || (e.Key == Key.Back && box.Text.Length == 0)))
+        if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = true;
+            SaveAndFinishEditing();
+            return;
+        }
+
+        if (_appendDraft == item && e.Key == Key.Back && box.Text.Length == 0)
         {
             Keyboard.ClearFocus();
             e.Handled = true;
@@ -1948,15 +1955,6 @@ public sealed partial class PaperWindow
 
         if (e.Key == Key.Back && _suppressTodoBackspaceUntilKeyUp)
         {
-            e.Handled = true;
-            return;
-        }
-
-        if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None)
-        {
-            var newItem = AddItemAfter(item, "");
-            _pendingFocusItemId = newItem.Id;
-            RebuildTodoRows(newItem.Id);
             e.Handled = true;
             return;
         }

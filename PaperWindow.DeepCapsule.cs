@@ -96,11 +96,28 @@ public sealed partial class PaperWindow
             Height = PaperLayoutDefaults.CapsuleHeight,
             Content = _deepCapsuleSlotHostRoot
         };
-        host.SourceInitialized += (_, _) => WindowNative.ApplyNoActivateStyle(host);
+        host.SourceInitialized += (_, _) =>
+        {
+            WindowNative.ApplyNoActivateStyle(host);
+            // The slot is a separate HWND. Keep the paper active until we can
+            // capture its state in PreviewMouseLeftButtonDown.
+            if (PresentationSource.FromVisual(host) is System.Windows.Interop.HwndSource source)
+                source.AddHook(PreventSlotMouseActivation);
+        };
         host.Deactivated += (_, _) => CloseDeepCapsuleSlotContextMenu();
         _deepCapsuleSlotHost = host;
         UpdateDeepCapsuleSlotHostTheme();
         return host;
+    }
+
+    private static IntPtr PreventSlotMouseActivation(IntPtr hwnd, int message, IntPtr wParam,
+        IntPtr lParam, ref bool handled)
+    {
+        const int wmMouseActivate = 0x0021, maNoActivate = 3;
+        if (message != wmMouseActivate || ((lParam.ToInt64() >> 16) & 0xffff) != WmLButtonDown)
+            return IntPtr.Zero;
+        handled = true;
+        return new IntPtr(maNoActivate);
     }
 
     private Grid BuildDeepCapsuleSlotShell()
@@ -166,8 +183,10 @@ public sealed partial class PaperWindow
         leftArea.MouseLeave += (_, _) => leftArea.Background = Brushes.Transparent;
         shell.MouseEnter += (_, _) => SetDeepCapsuleHover(true);
         shell.MouseLeave += (_, _) => SetDeepCapsuleHover(false);
+        var paperWasInFront = false;
         leftArea.PreviewMouseLeftButtonDown += (_, e) =>
         {
+            paperWasInFront = IsActive && IsVisible && !_paper.IsCollapsed && WindowState != WindowState.Minimized;
             _deepCapsuleSlotMouseDownScreenPos = DeepCapsuleSlotPointerScreenPosition(e);
             SetDeepCapsuleGestureState(DeepCapsuleGestureState.PendingClick);
             leftArea.CaptureMouse();
@@ -227,14 +246,8 @@ public sealed partial class PaperWindow
             {
                 SetDeepCapsuleGestureState(DeepCapsuleGestureState.Idle);
                 leftArea.ReleaseMouseCapture();
-                try
-                {
-                    ActivateFromDeepCapsuleSlot();
-                }
-                finally
-                {
-                    ClearCapsuleInteractionKeyboardFocus();
-                }
+                ActivateFromDeepCapsuleSlot(paperWasInFront);
+                if (_paper.IsCollapsed) ClearCapsuleInteractionKeyboardFocus();
                 e.Handled = true;
             }
         };
@@ -321,7 +334,7 @@ public sealed partial class PaperWindow
         return PointToScreen(e.GetPosition(this));
     }
 
-    private void ActivateFromDeepCapsuleSlot()
+    private void ActivateFromDeepCapsuleSlot(bool paperWasInFront)
     {
         CloseDeepCapsuleSlotContextMenu();
         if (TryRaiseKnowledgeDialog()) return;
@@ -338,15 +351,16 @@ public sealed partial class PaperWindow
 
         if (_paper.IsCollapsed)
         {
-            SetCollapsedState(false, animate: true);
+            ExpandFromCapsuleClick();
         }
         else if (_controller.State.CollapseExpandedDeepCapsuleOnClick &&
-            (HoldsDeepCapsuleSlotWhileExpanded || HasExpandedDeepCapsuleSlotReservation))
+            HasExpandedDeepCapsuleSlotReservation && paperWasInFront && IsVisible && WindowState != WindowState.Minimized)
         {
             SetCollapsedState(true);
         }
         else
         {
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
             EnsureExpandedSurfaceGeometry();
             _controller.BringPaperToFront(_paper);
         }

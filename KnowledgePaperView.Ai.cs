@@ -376,7 +376,7 @@ internal sealed partial class KnowledgePaperView
                     LimitExcerpt(NodePath(_tree.Nodes[node.Id], includeNode: false), 300),
                     snapshot.Values.Any(child => child.ParentId == node.Id),
                     node.ParentId == null ? null : aliases.GetValueOrDefault(node.ParentId),
-                    _tree.InPendingGroup(node));
+                    _tree.InPendingGroup(node), node.Content.Length > 0 ? node.Content : null);
             }).ToArray();
             var title = defaultParent == null ? _controller.PaperTitleText(_paper) : NodePath(_tree.Nodes[defaultParent]);
             var scopeName = LimitExcerpt(title, 300);
@@ -392,6 +392,21 @@ internal sealed partial class KnowledgePaperView
                     Notice(Strings.Get("KnowledgeCorrecting"), ("KnowledgeCancel", work.Cancel));
                 });
             if (IsStale()) { Stale(); return; }
+            // Reuse sibling headings outside a single leaf's scope without sending them to the service.
+            if (inputs.Length == 1 && operations.Any(op => op.Kind == "split") &&
+                KnowledgeAi.Sections(inputs[0].Body ?? inputs[0].Text).Length > 0)
+            {
+                var siblings = _tree.Children(defaultParent).Where(n => n.Id != nodes[0].Id)
+                    .ToLookup(n => n.Text.Trim(), StringComparer.OrdinalIgnoreCase);
+                operations = operations.Where(op =>
+                {
+                    if (op.Kind != "add" || op.Results[0] is not { Parent: null, Id: { } alias, Text: { } name }) return true;
+                    var matches = siblings[name].Take(2).ToArray();
+                    if (matches.Length != 1) return true;
+                    ids.Add(alias, matches[0].Id);
+                    return false;
+                }).ToArray();
+            }
             if (operations.Length == 0) { Notice(Strings.Get("KnowledgeNoChanges")); return; }
 
             Notice(Strings.Get("KnowledgeAiReady"), ("KnowledgePreview", Preview));

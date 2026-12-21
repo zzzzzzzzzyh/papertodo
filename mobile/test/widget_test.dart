@@ -143,6 +143,15 @@ void main() {
     await tester.tap(find.text('购物计划'));
     await tester.pumpAndSettle();
     expect(find.byType(Checkbox), findsOneWidget);
+    await tester.tap(find.byType(Checkbox));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('todo-burst')), findsOneWidget);
+    expect(find.text('已完成'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('todo-burst')), findsNothing);
+    await tester.tap(find.byType(Checkbox));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('todo-burst')), findsNothing);
     await tester.tap(find.text('购买牛奶'));
     await tester.pumpAndSettle();
     expect(find.text('编辑待办内容'), findsOneWidget);
@@ -172,6 +181,12 @@ void main() {
     await tester.tap(find.text('架构'));
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
+    expect(find.text(long), findsOneWidget);
+    await tester.tap(find.text('架构'));
+    await tester.pump();
+    expect(find.text(long), findsNothing);
+    await tester.tap(find.text('架构'));
+    await tester.pump();
     expect(find.text(long), findsOneWidget);
     await tester.tap(find.byTooltip('折叠分支'));
     await tester.pumpAndSettle();

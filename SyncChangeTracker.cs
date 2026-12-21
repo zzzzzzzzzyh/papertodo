@@ -5,7 +5,7 @@ namespace PaperTodo;
 /// <summary>Track all content mutations at save, including undo, titles and columns.</summary>
 public sealed class SyncChangeTracker
 {
-    private Dictionary<string, (bool Visible, PaperDesktopPosition? Position)> _desktop = new(StringComparer.Ordinal);
+    private Dictionary<string, (bool Visible, PaperDesktopPosition? Position, PaperDesktopSize? Size)> _desktop = new(StringComparer.Ordinal);
     private Dictionary<string, (string Content, long Time, string? Parent)> _baseline = new(StringComparer.Ordinal);
     private static string Fingerprint(JsonObject json)
     {
@@ -41,7 +41,7 @@ public sealed class SyncChangeTracker
     {
         _baseline = Snapshot(state);
         _paperOrder = state.Papers.ToDictionary(p => p.Id, p => p.PaperOrder, StringComparer.Ordinal);
-        _desktop = state.Papers.ToDictionary(p => p.Id, p => (p.IsVisible, p.DesktopPosition), StringComparer.Ordinal);
+        _desktop = state.Papers.ToDictionary(p => p.Id, p => (p.IsVisible, p.DesktopPosition, p.DesktopSize), StringComparer.Ordinal);
         _knowledge = KnowledgeState(state);
     }
     private static Dictionary<string, (string Content, long Time, string? Parent)> Snapshot(AppState state)
@@ -115,7 +115,7 @@ public sealed class SyncChangeTracker
                     paper.DesktopVisibility = new(paper.IsVisible, version);
                     changed = true;
                 }
-                changed |= paper.DesktopPosition != layout.Position;
+                changed |= paper.DesktopPosition != layout.Position || paper.DesktopSize != layout.Size;
             }
             var key = (paper.Type == PaperTypes.Knowledge ? "knowledgePaper:" : "paper:") + paper.Id;
             if (_baseline.TryGetValue(key, out var old) && old.Content != snapshot[key].Content)

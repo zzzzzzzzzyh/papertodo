@@ -573,7 +573,7 @@ When no system font is selected, papertodo.ttf or papertodo.otf in the app folde
     <value>After opening a paper from an edge capsule, keep its edge entry visible. When off, that entry is hidden while the paper is open.</value>
   </data>
   <data name="TipCollapseExpandedDeepCapsuleOnClick" xml:space="preserve">
-    <value>When a paper is open from an edge capsule, click the same capsule again to retract the paper.</value>
+    <value>Click the edge capsule to bring a background paper forward. Click it again while the paper is in front to retract it.</value>
   </data>
   <data name="TipHideDeepCapsulesWhenFullscreen" xml:space="preserve">
     <value>When another app is fullscreen, edge capsules are temporarily hidden and return automatically after fullscreen exits.</value>
@@ -877,6 +877,8 @@ When no system font is selected, papertodo.ttf or papertodo.otf in the app folde
   <data name="SyncTestButton" xml:space="preserve">
     <value>Test Connection</value>
   </data>
+  <data name="TraySyncDisabled" xml:space="preserve"><value>Disabled</value></data>
+  <data name="TraySyncIdle" xml:space="preserve"><value>Not synced yet</value></data>
   <data name="SyncNowButton" xml:space="preserve">
     <value>Sync Now</value>
   </data>

@@ -1394,7 +1394,7 @@ public sealed partial class PaperWindow
             return;
         }
 
-        SetCollapsedState(false);
+        ExpandFromCapsuleClick();
     }
 
     public void UpdateNoteLineSpacing()

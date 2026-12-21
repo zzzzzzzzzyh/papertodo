@@ -971,7 +971,14 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
                           trailing: selected == node.id
                               ? const Icon(Icons.check)
                               : null,
-                          onTap: () => update(() => selected = node.id),
+                          onTap: () => update(() {
+                            if (hasChildren &&
+                                !expanded.add(node.id) &&
+                                selected == node.id) {
+                              expanded.remove(node.id);
+                            }
+                            selected = node.id;
+                          }),
                         );
                       },
                     ),
@@ -1142,11 +1149,16 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
         nodes,
         ranked,
         scope: scope,
+        branchIds: tree.children.keys.nonNulls.toSet(),
       );
       if (!mounted || _ai != client) return;
       if (!proposal.appliesTo(_tree)) throw StateError('来源或候选已变化，请重新分析');
       setState(() {
         _proposal = proposal.suggestions.isEmpty ? null : proposal;
+        if (_proposal != null) {
+          _suggestionNode = null;
+          _placements = [];
+        }
         if (_proposal == null) _status = '当前范围没有需要调整的知识点';
         _retryAi = null;
       });
@@ -1172,6 +1184,23 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
     final proposal = _proposal;
     if (proposal == null) return;
     final checked = proposal.suggestions.toSet();
+    final root = _PreviewBranch();
+    for (final suggestion in checked) {
+      final source = suggestion.sources.first.node;
+      final preserve = proposal.keepsParent(suggestion);
+      final parent = preserve
+          ? source.parentId
+          : suggestion.parent?.node.id ?? proposal.scope?.node.id;
+      var branch = root;
+      for (final name in [
+        if (parent != null) ..._tree.path(parent).map((n) => n.title),
+        if (!preserve || suggestion.outline) ...suggestion.newPath,
+      ]) {
+        branch = branch.children.putIfAbsent(name, _PreviewBranch.new);
+      }
+      branch.items.add(suggestion);
+    }
+    final rows = root.rows(0).toList();
     final confirm = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         fullscreenDialog: true,
@@ -1188,65 +1217,43 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
             ),
             body: ListView.builder(
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-              itemCount: proposal.suggestions.length,
+              itemCount: rows.length,
               itemBuilder: (context, index) {
-                final suggestion = proposal.suggestions[index];
-                final source = suggestion.sources.first.node;
-                final keepsParent = proposal.keepsParent(suggestion);
-                final destination = keepsParent
-                    ? _tree.pathLabel(source.id, includeNode: false)
-                    : suggestion.parent?.path ??
-                          proposal.scope?.path ??
-                          widget.paper.title;
-                return Card(
-                  clipBehavior: Clip.antiAlias,
-                  child: ExpansionTile(
-                    key: PageStorageKey(index),
-                    leading: Checkbox(
-                      value: checked.contains(suggestion),
-                      semanticLabel: '应用 ${suggestion.title}',
-                      onChanged: (value) => update(() {
-                        if (value == true) {
-                          checked.add(suggestion);
-                        } else {
-                          checked.remove(suggestion);
-                        }
-                      }),
-                    ),
-                    title: Text(suggestion.title),
-                    subtitle: Text(
-                      [
-                        destination.isEmpty ? '纸片根目录' : destination,
-                        if (!keepsParent) ...suggestion.newPath,
-                      ].join(' › '),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    expandedCrossAxisAlignment: CrossAxisAlignment.start,
-                    childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-                    children: [
-                      if (suggestion.summary.isNotEmpty)
-                        Text(suggestion.summary),
-                      if (suggestion.content != null)
-                        SelectableText(suggestion.content!),
-                      if (suggestion.reason.isNotEmpty) Text(suggestion.reason),
-                      if (suggestion.related.isNotEmpty)
-                        Text(
-                          '相关节点 · ${suggestion.related.map((node) => node.path).join('、')}',
+                final (depth, title, suggestion) = rows[index];
+                final indent = 12.0 * math.min(depth, 6);
+                if (suggestion == null) {
+                  return Padding(
+                    padding: EdgeInsets.fromLTRB(indent + 12, 14, 8, 4),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.expand_more, size: 18),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
                         ),
-                      const Divider(),
-                      Text('原文', style: Theme.of(context).textTheme.labelLarge),
-                      for (final origin in suggestion.sources) ...[
-                        Text(_tree.pathLabel(origin.node.id)),
-                        SelectableText(
-                          origin.node.content.isEmpty
-                              ? origin.node.title
-                              : origin.node.content,
-                        ),
-                        const SizedBox(height: 8),
                       ],
-                    ],
-                  ),
+                    ),
+                  );
+                }
+                return CheckboxListTile(
+                  contentPadding: EdgeInsets.only(left: indent),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  dense: true,
+                  title: Text(title),
+                  subtitle: suggestion.summary.isEmpty
+                      ? null
+                      : Text(suggestion.summary),
+                  value: checked.contains(suggestion),
+                  onChanged: (value) => update(() {
+                    if (value == true) {
+                      checked.add(suggestion);
+                    } else {
+                      checked.remove(suggestion);
+                    }
+                  }),
                 );
               },
             ),
@@ -1509,7 +1516,7 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
           IconButton(
             color: color.primary,
             tooltip: _collapsed.contains(id) ? '展开分支' : '折叠分支',
-            onPressed: () => _toggle(id),
+            onPressed: () => _selectTreeNode(id, true, arrow: true),
             icon: Icon(
               _collapsed.contains(id) ? Icons.chevron_right : Icons.expand_more,
             ),
@@ -1538,7 +1545,6 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
               ),
             ),
             child: InkWell(
-              onDoubleTap: _selecting ? null : () => _edit(node),
               onTap: () {
                 if (_selecting) {
                   setState(() {
@@ -1547,11 +1553,7 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
                     }
                   });
                 } else {
-                  setState(() {
-                    final opened = branch && _collapsed.remove(id);
-                    _selected = selected && !opened ? null : id;
-                  });
-                  _scheduleViewSave();
+                  _selectTreeNode(id, branch);
                 }
               },
               child: ConstrainedBox(
@@ -1646,9 +1648,16 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
     ],
   );
 
-  void _toggle(String id) {
+  void _selectTreeNode(String id, bool branch, {bool arrow = false}) {
     setState(() {
-      if (!_collapsed.add(id)) _collapsed.remove(id);
+      if (branch) {
+        if (!_collapsed.remove(id) && (arrow || _selected == id)) {
+          _collapsed.add(id);
+        }
+        _selected = id;
+      } else {
+        _selected = _selected == id ? null : id;
+      }
     });
     _scheduleViewSave();
   }
@@ -1819,9 +1828,8 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
   );
 
   Widget _messages() {
-    final colors = Theme.of(context).colorScheme;
     return Material(
-      color: colors.surfaceContainerHighest,
+      type: MaterialType.transparency,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 140),
         child: SingleChildScrollView(
@@ -2160,6 +2168,21 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
               ),
       ),
     );
+  }
+}
+
+class _PreviewBranch {
+  final children = <String, _PreviewBranch>{};
+  final items = <KnowledgeSuggestion>[];
+
+  Iterable<(int, String, KnowledgeSuggestion?)> rows(int depth) sync* {
+    for (final entry in children.entries) {
+      yield (depth, entry.key, null);
+      yield* entry.value.rows(depth + 1);
+    }
+    for (final item in items) {
+      yield (depth, item.outline ? item.content! : item.title, item);
+    }
   }
 }
 
