@@ -88,6 +88,50 @@ public sealed class KnowledgeAiTests
 
     private static string OpenAiResponse(string content) => JsonSerializer.Serialize(new { choices = new[] { new { message = new { content } } } });
     [TestMethod]
+    public async Task LargeTreeUsesParentAliasesAndRetainsAllSources()
+    {
+        const string rootTitle = "知识纸片";
+        var path = string.Join(" › ", Enumerable.Repeat("网络技术", 20));
+        var sources = Enumerable.Range(1, 263)
+            .Select(i => new KnowledgeAi.Source($"s{i}", $"知识点 {i} 的完整原文",
+                i == 1 ? rootTitle : path, HasChildren: i == 1, Parent: i == 1 ? null : "s1"))
+            .ToArray();
+        Assert.IsTrue(sources.Sum(s => s.ContextLength) > 14500);
+        using var service = new LocalChat(OpenAiResponse("""
+            {"operations":[{"kind":"add","sources":[],"results":[{"id":"new1","text":"网络技术","parent":"s1"}]},
+            {"kind":"move","sources":["s263"],"results":[{"text":null,"parent":"new1"}]}]}
+            """));
+        Assert.IsTrue(KnowledgeAi.OrganizationFits(service.Preferences, sources, [], rootTitle, ""));
+        var operations = await KnowledgeAi.OrganizeAsync(service.Preferences, sources, [], CancellationToken.None,
+            scope: rootTitle, request: "将网络技术整合为一个大的节点");
+        var packet = await service.Request;
+        using var request = JsonDocument.Parse(packet[(packet.IndexOf('\n') + 1)..]);
+        using var payload = JsonDocument.Parse(request.RootElement.GetProperty("messages")[1].GetProperty("content").GetString()!);
+        var sent = payload.RootElement.GetProperty("sources");
+        Assert.AreEqual(263, sent.GetArrayLength());
+        Assert.AreEqual("s1", sent[262].GetProperty("parent").GetString());
+        Assert.AreEqual(sources[262].Text, sent[262].GetProperty("text").GetString());
+        Assert.AreEqual(JsonValueKind.Null, sent[262].GetProperty("path").ValueKind);
+        Assert.AreEqual("new1", operations.Last().Results.Single().Parent);
+    }
+
+    [TestMethod]
+    public async Task RequestedTopicGroupsHeadingsWithoutReplacingTheirFacts()
+    {
+        using var server = new LocalChat(OpenAiResponse("""{"topics":{"1":"网络技术","2":"网络技术"}}"""));
+        var ops = await KnowledgeAi.OrganizeAsync(server.Preferences,
+            [new("s1", "TCP\n有序传输\n\nDNS\n域名解析")], [], CancellationToken.None,
+            request: "将网络技术整合为一个大节点");
+        StringAssert.Contains(await server.Request, "userRequest");
+        var root = ops.Single(o => o.Results[0].Text == "网络技术").Results.Single();
+        var headings = ops.Where(o => o.Kind == "add" && o.Results[0].Parent == root.Id).ToArray();
+        CollectionAssert.AreEqual(new[] { "TCP", "DNS" }, headings.Select(o => o.Results[0].Text).ToArray());
+        var facts = ops.Single(o => o.Kind == "split").Results;
+        CollectionAssert.AreEqual(new[] { "有序传输", "域名解析" }, facts.Select(f => f.Text).ToArray());
+        CollectionAssert.AreEqual(headings.Select(o => o.Results[0].Id).ToArray(), facts.Select(f => f.Parent).ToArray());
+    }
+
+    [TestMethod]
     public async Task OutlinePreservesFactsBeyondSplitLimitAndReusesTopics()
     {
         var facts = Enumerable.Range(1, 16).Select(i => $"概念{i}：说明{i}").ToArray();
@@ -137,12 +181,13 @@ public sealed class KnowledgeAiTests
         int attempts = 0;
         var ops = await KnowledgeAi.OrganizeAsync(server.Preferences,
             [new("s1", "Topic", HasChildren:true), new("s2", "Long fact", Parent:"s1")], [],
-            CancellationToken.None, onCorrection: () => attempts++);
+            CancellationToken.None, onCorrection: () => attempts++, request: "group-by-topic");
         Assert.AreEqual(1, attempts);
         Assert.AreEqual("Fact", ops.Single().Results.Single().Text);
         Assert.IsNull(ops.Single().Results.Single().Parent);
         var request = await server.Correction!;
         StringAssert.Contains(request, "edits");
+        StringAssert.Contains(request, "group-by-topic");
         Assert.IsFalse(request.Contains("wrong heading"));
     }
 

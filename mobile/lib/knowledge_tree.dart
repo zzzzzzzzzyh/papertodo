@@ -493,6 +493,7 @@ class KnowledgeSearchIndex {
           node.summary,
         ].map(normalizeKnowledge).toList(),
         path: tree.pathLabel(node.id),
+        display: knowledgeText(node),
       ),
   };
   late final tokens = {
@@ -537,7 +538,7 @@ class KnowledgeSearchIndex {
         if (hits > 0) score += weights[i] * hits / queryTokens.length;
       }
       if (score == 0) continue;
-      final body = node.content.isEmpty ? node.summary : node.content;
+      final body = document.value.display;
       final location = body.toLowerCase().indexOf(needle);
       final start = math.max(0, location - 28);
       result.add(

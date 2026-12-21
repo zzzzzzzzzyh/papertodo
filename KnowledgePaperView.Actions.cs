@@ -128,10 +128,12 @@ internal sealed partial class KnowledgePaperView
         foreach (var hit in hits)
         {
             var content = new StackPanel { Margin = new Thickness(4, 4, 2, 4) };
-            content.Children.Add(Label(hit.Title));
-            if (hit.Excerpt.Length > 0) content.Children.Add(Label(hit.Excerpt));
-            var sources = hit.Literal && hit.Semantic ? "KnowledgeSourceBoth" : hit.Literal ? "KnowledgeSourceText" : "KnowledgeSourceSemantic";
-            content.Children.Add(Label($"{hit.Path} · {Strings.Get(sources)}", true));
+            if (!string.IsNullOrWhiteSpace(hit.Path)) content.Children.Add(Label(hit.Path, true));
+            var excerpt = hit.Excerpt;
+            if (!hit.Literal && hit.Path.Contains(excerpt, StringComparison.Ordinal) &&
+                _tree.Nodes.TryGetValue(hit.Id, out var node))
+                excerpt = LimitExcerpt(node.Text, 116);
+            content.Children.Add(Label(string.IsNullOrWhiteSpace(excerpt) ? hit.Title : excerpt));
             var item = new ListBoxItem { Tag = hit, Content = content, IsSelected = hit.Id == selected };
             item.MouseLeftButtonUp += (_, _) => LocateResult(hit.Id);
             _results.Items.Add(item);

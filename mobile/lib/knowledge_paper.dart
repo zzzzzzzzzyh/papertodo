@@ -887,6 +887,7 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
     }
     final tree = _tree;
     var selected = initialId;
+    var request = '';
     final expanded = {
       if (initialId != null) ...tree.path(initialId).map((node) => node.id),
     };
@@ -921,19 +922,24 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text('选中分支会整理其下所有层级的子节点。选中末级节点只整理该节点。'),
-                  const SizedBox(height: 8),
-                  ListTile(
-                    selected: selected == null,
-                    leading: const Icon(Icons.article_outlined),
-                    title: const Text('整张纸片'),
-                    onTap: () => update(() => selected = null),
-                  ),
                   Expanded(
                     child: ListView.builder(
-                      itemCount: rows.length,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      itemCount: rows.length + 2,
                       itemBuilder: (context, index) {
-                        final (node, depth) = rows[index];
+                        if (index == 0) {
+                          return const Text('选中分支会整理其下所有层级的子节点。选中末级节点只整理该节点。');
+                        }
+                        if (index == 1) {
+                          return ListTile(
+                            selected: selected == null,
+                            leading: const Icon(Icons.article_outlined),
+                            title: const Text('整张纸片'),
+                            onTap: () => update(() => selected = null),
+                          );
+                        }
+                        final (node, depth) = rows[index - 2];
                         final hasChildren =
                             tree.children[node.id]?.isNotEmpty ?? false;
                         return ListTile(
@@ -955,7 +961,7 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
                                   ),
                                   onPressed: () => update(() {
                                     if (!expanded.add(node.id)) {
-                                      expanded.remove(node.id);
+                                      expanded.removeAll(tree.branch(node.id));
                                     }
                                   }),
                                 )
@@ -975,12 +981,24 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
                             if (hasChildren &&
                                 !expanded.add(node.id) &&
                                 selected == node.id) {
-                              expanded.remove(node.id);
+                              expanded.removeAll(tree.branch(node.id));
                             }
                             selected = node.id;
                           }),
                         );
                       },
+                    ),
+                  ),
+                  TextField(
+                    onChanged: (value) => request = value.trim(),
+                    maxLines: 2,
+                    textInputAction: TextInputAction.done,
+                    decoration: const InputDecoration(
+                      labelText: '整理要求（可选）',
+                      hintText: '例如，将网络技术整合为一个大节点',
+                      hintMaxLines: 2,
+                      border: OutlineInputBorder(),
+                      isDense: true,
                     ),
                   ),
                 ],
@@ -1007,22 +1025,27 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
     }
     final id = selected;
     if (id == null) {
-      await _organize(KnowledgeAiMode.branch, tree.byId.keys.toList());
+      await _organize(
+        KnowledgeAiMode.branch,
+        tree.byId.keys.toList(),
+        request: request,
+      );
     } else {
-      await _organizeNode(id);
+      await _organizeNode(id, request: request);
     }
   }
 
-  Future<void> _organizeNode(String id) async {
+  Future<void> _organizeNode(String id, {String request = ''}) async {
     if (!_tree.byId.containsKey(id)) return;
     final branch = _tree.branch(id);
     if (branch.length == 1) {
-      await _organize(KnowledgeAiMode.single, branch);
+      await _organize(KnowledgeAiMode.single, branch, request: request);
     } else {
       await _organize(
         KnowledgeAiMode.branch,
         branch.skip(1).toList(),
         branchId: id,
+        request: request,
       );
     }
   }
@@ -1031,6 +1054,7 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
     KnowledgeAiMode mode,
     List<String> ids, {
     bool automatic = false,
+    String request = '',
     String? branchId,
   }) async {
     if (!_settings.canRequest) {
@@ -1054,7 +1078,7 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
         .map((node) => KnowledgeNode.fromJson(SyncJson.cloneMap(node.toJson())))
         .toList();
     if (nodes.length != ids.length ||
-        nodes.length > 60 ||
+        nodes.length > KnowledgeAi.maxSources ||
         nodes.any(
           (node) => KnowledgeAi.sourceLength(node) > KnowledgeAi.maxBatchChars,
         )) {
@@ -1070,6 +1094,7 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
             child: Text(
               '将向所选服务发送这 ${nodes.length} 条原文'
               '${scope == null ? '和相关候选摘录' : '及其目录关系'}。\n\n'
+              '${request.isEmpty ? '' : '整理要求：$request\n\n'}'
               '${nodes.take(12).map((node) => _tree.pathLabel(node.id)).join('\n')}'
               '${nodes.length > 12 ? '\n其余 ${nodes.length - 12} 条' : ''}',
             ),
@@ -1111,8 +1136,8 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
       _aiAutomatic = automatic;
       _status = null;
       _retryAi = branchId == null
-          ? () => _organize(mode, ids)
-          : () => _organizeNode(branchId);
+          ? () => _organize(mode, ids, request: request)
+          : () => _organizeNode(branchId, request: request);
     });
     var showPreview = false;
     try {
@@ -1149,6 +1174,7 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
         nodes,
         ranked,
         scope: scope,
+        request: request,
         branchIds: tree.children.keys.nonNulls.toSet(),
       );
       if (!mounted || _ai != client) return;
@@ -1194,7 +1220,7 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
       var branch = root;
       for (final name in [
         if (parent != null) ..._tree.path(parent).map((n) => n.title),
-        if (!preserve || suggestion.outline) ...suggestion.newPath,
+        if (proposal.usesPath(suggestion)) ...suggestion.newPath,
       ]) {
         branch = branch.children.putIfAbsent(name, _PreviewBranch.new);
       }
@@ -1339,12 +1365,33 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
     };
   }
 
+  void _collapseBranches(Set<String> collapsed, Iterable<String> roots) {
+    for (final root in roots) {
+      collapsed.addAll(_tree.branch(root).where(_tree.children.containsKey));
+    }
+  }
+
   void _toggleMap(String id) {
     setState(() {
       _mapCollapsed = {..._mapCollapsed};
       if (!_mapCollapsed.add(id)) {
         _mapCollapsed.remove(id);
-      } else if (_selected case final selected?) {
+      } else {
+        if (_tree.byId.containsKey(id)) {
+          _collapseBranches(_mapCollapsed, [id]);
+        } else if (id.startsWith('\u0001')) {
+          _collapseBranches(_mapCollapsed, [
+            ...(_tree.children[null] ?? []).map((node) => node.id),
+            ..._tree.pending,
+          ]);
+          if (_tree.pending.isNotEmpty) {
+            _mapCollapsed.add(knowledgeMapVirtualId(_tree, '\u0002'));
+          }
+        } else {
+          _collapseBranches(_mapCollapsed, _tree.pending);
+        }
+        final selected = _selected;
+        if (selected == null) return;
         final path = _tree.path(selected);
         if (path.any((n) => n.id == id)) {
           _selected = id;
@@ -1425,7 +1472,12 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
                         child: const Text('整理'),
                       ),
                       onTap: () {
-                        setState(() => _pending = !_pending);
+                        setState(() {
+                          _pending = !_pending;
+                          if (!_pending) {
+                            _collapseBranches(_collapsed, _tree.pending);
+                          }
+                        });
                         _scheduleViewSave();
                       },
                     );
@@ -1652,7 +1704,7 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
     setState(() {
       if (branch) {
         if (!_collapsed.remove(id) && (arrow || _selected == id)) {
-          _collapsed.add(id);
+          _collapseBranches(_collapsed, [id]);
         }
         _selected = id;
       } else {
@@ -1735,25 +1787,32 @@ class _KnowledgePaperScreenState extends State<KnowledgePaperScreen>
                 itemCount: _matches.length,
                 itemBuilder: (context, index) {
                   final match = _matches[index];
+                  final path = _tree.pathLabel(
+                    match.node.id,
+                    includeNode: false,
+                  );
+                  final snippet = match.snippet.trim();
+                  // Semantic retrieval may have matched only the indexed path.
+                  final excerpt =
+                      snippet.isEmpty ||
+                          (!match.lexical && match.path.contains(snippet))
+                      ? knowledgeText(
+                          match.node,
+                        ).characters.take(130).toString()
+                      : snippet;
                   return ListTile(
                     key: ValueKey(match.node.id),
                     selected: _selected == match.node.id,
-                    title: Text(
-                      match.node.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text(
-                      [
-                        match.path,
-                        match.snippet,
-                        if (match.lexical && match.semantic)
-                          '文字和语义'
-                        else if (match.lexical)
-                          '文字'
-                        else
-                          '语义',
-                      ].where((item) => item.isNotEmpty).join('\n'),
+                    title: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (path.isNotEmpty)
+                          Text(
+                            path,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        Text(excerpt.isEmpty ? match.node.title : excerpt),
+                      ],
                     ),
                     onTap: () => _locate(match.node.id, fromSearch: true),
                   );

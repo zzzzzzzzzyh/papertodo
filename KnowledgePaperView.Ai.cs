@@ -229,6 +229,12 @@ internal sealed partial class KnowledgePaperView
             if (children.Any())
             {
                 item.Items.Add(new TreeViewItem());
+                item.Collapsed += (_, e) =>
+                {
+                    if (!ReferenceEquals(e.OriginalSource, item)) return;
+                    foreach (var child in item.Items.OfType<TreeViewItem>())
+                        child.IsExpanded = false;
+                };
                 item.Expanded += (_, e) =>
                 {
                     if (!ReferenceEquals(e.OriginalSource, item) || item.Items[0] is TreeViewItem { Header: not null }) return;
@@ -265,6 +271,7 @@ internal sealed partial class KnowledgePaperView
             branch.IsSelected = true;
         }
 
+        var request = Field(fields, "KnowledgeOrganizationRequest", "", 2);
         ShowDialog("KnowledgeAiOrganize", fields, "KnowledgeAiOrganize", () =>
         {
             var choice = picker.SelectedItem as TreeViewItem;
@@ -281,7 +288,7 @@ internal sealed partial class KnowledgePaperView
                 : ReferenceEquals(choice, pending) ? _tree.PendingNodes.SelectMany(_tree.Branch) : _tree.Nodes.Values;
             var nodes = scope.ToArray();
             if (nodes.Length == 0) return false;
-            _ = RequestAiAsync(nodes, hasChildren ? branch?.Id : null);
+            _ = RequestAiAsync(nodes, hasChildren ? branch?.Id : null, request.Text.Trim());
             return true;
         });
     }
@@ -346,7 +353,7 @@ internal sealed partial class KnowledgePaperView
         }
     }
 
-    private async Task RequestAiAsync(KnowledgeNode[] nodes, string? branchId)
+    private async Task RequestAiAsync(KnowledgeNode[] nodes, string? branchId, string request = "")
     {
         var settings = _device.Preferences;
         if (!settings.AiEnabled || !settings.ConnectionVerified) return;
@@ -380,12 +387,12 @@ internal sealed partial class KnowledgePaperView
             }).ToArray();
             var title = defaultParent == null ? _controller.PaperTitleText(_paper) : NodePath(_tree.Nodes[defaultParent]);
             var scopeName = LimitExcerpt(title, 300);
-            if (inputs.Sum(source => (long)source.ContextLength) + scopeName.Length > KnowledgeAi.InputBudget)
+            if (!KnowledgeAi.OrganizationFits(settings, inputs, [], scopeName, request))
             {
                 Notice(Strings.Get("KnowledgeRangeTooLarge"));
                 return;
             }
-            var operations = await KnowledgeAi.OrganizeAsync(settings, inputs, [], token, scope: scopeName,
+            var operations = await KnowledgeAi.OrganizeAsync(settings, inputs, [], token, scope: scopeName, request: request,
                 onCorrection: () =>
                 {
                     if (IsStale()) { work.Cancel(); return; }

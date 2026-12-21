@@ -158,14 +158,14 @@ internal static class Program
                 var selected = picker?.SelectedItem as TreeViewItem;
                 scopeSelected = selected?.Tag == firstNode &&
                     selected.Items.OfType<TreeViewItem>().Any(item => item.Tag == child) &&
-                    FindControl<TextBox>(dialog) == null;
+                    FindControl<TextBox>(dialog) is { Text.Length: 0, AcceptsReturn: true };
                 dialog.Close();
             }, DispatcherPriority.ApplicationIdle);
             viewType.GetMethod("OrganizeBranch", Private)!.Invoke(knowledgeView, [firstNode]);
             Pump();
             aiEnabled.SetValue(preferences, false);
             verified.SetValue(preferences, false);
-            Check(scopeSelected, "AI organization opens an expanded tree with the current branch and descendants");
+            Check(scopeSelected, "AI organization opens the branch with a blank optional request field");
             viewType.GetMethod("ShowSettings", Private)!.Invoke(knowledgeView, null);
             var settingsWindow = app.Windows.OfType<Window>().Single(w => w.Title == Strings.Get("KnowledgeSettings"));
             var originalTheme = controller.State.Theme;
@@ -274,13 +274,40 @@ internal static class Program
             ((Button)((DockPanel)FirstRow().Children[0]).Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Pump();
 
+            var grandchild = new KnowledgeNode { ParentId = child.Id, Placement = KnowledgePlacements.Manual, Title = "Grandchild" };
+            knowledge.KnowledgeNodes.Add(grandchild);
+            viewType.GetMethod("RefreshData")!.Invoke(knowledgeView, null);
+            Pump();
+            var toggleTree = viewType.GetMethod("Toggle", Private)!;
+            var toggleMap = viewType.GetMethod("ToggleMapNode", Private)!;
+            var viewState = viewType.GetField("_state", Private)!.GetValue(knowledgeView)!;
+            foreach (var (toggle, stateName) in new[] { (toggleTree, "Collapsed"), (toggleMap, "MapCollapsed") })
+            {
+                var collapsed = (HashSet<string>)viewState.GetType().GetProperty(stateName)!.GetValue(viewState)!;
+                collapsed.Remove(firstNode.Id);
+                collapsed.Remove(child.Id);
+                toggle.Invoke(knowledgeView, [firstNode.Id]);
+                Check(collapsed.Contains(firstNode.Id) && collapsed.Contains(child.Id),
+                    $"{stateName}: collapsing a parent also collapses child branches");
+                toggle.Invoke(knowledgeView, [firstNode.Id]);
+                Check(!collapsed.Contains(firstNode.Id) && collapsed.Contains(child.Id),
+                    $"{stateName}: reopening a parent keeps its child branches collapsed");
+                collapsed.Remove(child.Id);
+            }
+            knowledge.KnowledgeNodes.Remove(grandchild);
+            viewType.GetMethod("RefreshData")!.Invoke(knowledgeView, null);
+            Pump();
             ((Button)((WrapPanel)header.Children[0]).Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var query = (TextBox)viewType.GetField("_query", Private)!.GetValue(knowledgeView)!;
             query.Text = "C++";
             var results = (ListBox)viewType.GetField("_results", Private)!.GetValue(knowledgeView)!;
             var timeout = DateTime.UtcNow.AddSeconds(3);
             while (results.Items.Count == 0 && DateTime.UtcNow < timeout) { Thread.Sleep(20); Pump(); }
-            var hit = ((ListBoxItem)results.Items[0]).Tag;
+            var resultRow = (ListBoxItem)results.Items[0];
+            var labels = ((StackPanel)resultRow.Content).Children.OfType<TextBlock>().ToArray();
+            Check(labels.Length == 2 && !labels[0].Text.Contains("C++") && labels[1].Text == child.Text,
+                "search shows the parent path and one copy of the content");
+            var hit = resultRow.Tag;
             Check((string?)hit?.GetType().GetProperty("Id")!.GetValue(hit) == child.Id,
                 "search recognizes C++ and selects the matching knowledge entry");
             viewType.GetMethod("LocateResult", Private)!.Invoke(knowledgeView, new object?[] { child.Id });

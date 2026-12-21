@@ -9,24 +9,21 @@ import 'package:mobile/knowledge_tree.dart';
 import 'package:mobile/models.dart';
 
 void main() {
-  test('outline reuses headings and replaces only a complete source', () async {
+  test('large branch sends every source in bounded batches', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final ids = <String>[];
     server.listen((request) async {
-      final payload = jsonDecode(await utf8.decoder.bind(request).join());
-      if (payload['response_format']['type'] == 'json_object' &&
-          !payload['messages'][0]['content']
-              .toString()
-              .toLowerCase()
-              .contains('json')) {
-        request.response.statusCode = HttpStatus.badRequest;
-        await request.response.close();
-        return;
-      }
+      final body = jsonDecode(await utf8.decoder.bind(request).join());
+      final payload = jsonDecode(body['messages'][1]['content']);
+      expect(payload['userRequest'], '归类网络技术');
+      final batch = payload['sources'] as List;
+      expect(batch.length, lessThanOrEqualTo(24));
+      ids.addAll(batch.map((item) => item['id'] as String));
       request.response.write(
         jsonEncode({
           'choices': [
             {
-              'message': {'content': '{"topics":{"2":"示例"}}'},
+              'message': {'content': '{"suggestions":[]}'},
             },
           ],
         }),
@@ -38,6 +35,88 @@ void main() {
       client.cancel();
       await server.close(force: true);
     });
+    final settings = KnowledgePreferences(
+      address: 'http://127.0.0.1:${server.port}',
+      model: 'test',
+      tested: true,
+      aiEnabled: true,
+    );
+    final nodes = List.generate(263, (i) => KnowledgeNode(title: '知识点 $i'));
+    final proposal = await client.suggest(
+      settings,
+      '',
+      KnowledgeAiMode.branch,
+      nodes,
+      [],
+      request: '归类网络技术',
+    );
+    expect(ids, List.generate(263, (i) => 's${i + 1}'));
+    expect(proposal.suggestions, isEmpty);
+    expect(proposal.sources.length, 263);
+  });
+  test('outline reuses headings and replaces only a complete source', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final payload = jsonDecode(await utf8.decoder.bind(request).join());
+      final data = jsonDecode(payload['messages'][1]['content']) as Map;
+      final custom = data.containsKey('userRequest');
+      if (custom) expect(data['userRequest'], '将网络技术整合为一个大节点');
+      if (payload['response_format']['type'] == 'json_object' &&
+          !payload['messages'][0]['content'].toString().toLowerCase().contains(
+            'json',
+          )) {
+        request.response.statusCode = HttpStatus.badRequest;
+        await request.response.close();
+        return;
+      }
+      request.response.write(
+        jsonEncode({
+          'choices': [
+            {
+              'message': {
+                'content': custom
+                    ? '{"topics":{"1":"网络技术","2":"网络技术"}}'
+                    : '{"topics":{"2":"示例"}}',
+              },
+            },
+          ],
+        }),
+      );
+      await request.response.close();
+    });
+    final client = KnowledgeAi();
+    addTearDown(() async {
+      client.cancel();
+      await server.close(force: true);
+    });
+    final settings = KnowledgePreferences(
+      address: 'http://127.0.0.1:${server.port}',
+      model: 'test',
+      tested: true,
+      aiEnabled: true,
+    );
+    final network = KnowledgeNode(id: 'net', content: 'TCP\n有序传输\n\nDNS\n域名解析');
+    final grouped = await client.suggest(
+      settings,
+      '',
+      KnowledgeAiMode.single,
+      [network],
+      [],
+      request: ' 将网络技术整合为一个大节点 ',
+    );
+    final groupedPaper = PaperData(
+      type: 'knowledge',
+      knowledgeNodes: [network],
+    );
+    grouped.apply(KnowledgeEdit(AppState(), groupedPaper));
+    final groupedTree = KnowledgeTree(groupedPaper);
+    expect(groupedTree.children[null]!.single.title, '网络技术');
+    expect(
+      groupedPaper.knowledgeNodes
+          .where((n) => n.content == '有序传输' || n.content == '域名解析')
+          .map((n) => groupedTree.pathLabel(n.id)),
+      ['网络技术 › TCP › 有序传输', '网络技术 › DNS › 域名解析'],
+    );
     final facts = List.generate(16, (i) => '概念$i：说明$i');
     final source = KnowledgeNode(
       id: 'long',
@@ -58,12 +137,6 @@ void main() {
         ),
         source,
       ],
-    );
-    final settings = KnowledgePreferences(
-      address: 'http://127.0.0.1:${server.port}',
-      model: 'test',
-      tested: true,
-      aiEnabled: true,
     );
     final proposal = await client.suggest(
       settings,
@@ -88,10 +161,14 @@ void main() {
   });
 
   test('diagonal panning stays near a visible node in sparse maps', () {
-    final geometry = KnowledgeMapGeometry({
-      'first': const Rect.fromLTWH(30, 30, 100, 50),
-      'last': const Rect.fromLTWH(1900, 1900, 100, 50),
-    }, [], const Size(2050, 2000));
+    final geometry = KnowledgeMapGeometry(
+      {
+        'first': const Rect.fromLTWH(30, 30, 100, 50),
+        'last': const Rect.fromLTWH(1900, 1900, 100, 50),
+      },
+      [],
+      const Size(2050, 2000),
+    );
     final controller = KnowledgeMapController()
       ..viewport = const Size(360, 480)
       ..geometry = geometry;
@@ -107,17 +184,24 @@ void main() {
   });
 
   test('multiline branches reserve space for their full text and children', () {
-    final geometry = KnowledgeMapGeometry.layout('root', {
-      'root': ['first', 'next'],
-      'first': ['one', 'two'],
-    }, (_) => 150, measureHeight: (id) => id == 'first' ? 450 : 80);
+    final geometry = KnowledgeMapGeometry.layout(
+      'root',
+      {
+        'root': ['first', 'next'],
+        'first': ['one', 'two'],
+      },
+      (_) => 150,
+      measureHeight: (id) => id == 'first' ? 450 : 80,
+    );
     final boxes = geometry.boxes;
     expect(boxes['first']!.height, 450);
     expect(boxes['first']!.bottom, lessThan(boxes['next']!.top));
     expect(boxes['one']!.bottom, lessThan(boxes['two']!.top));
     expect(boxes['next']!.bottom, lessThan(geometry.size.height));
-    expect(knowledgeText(KnowledgeNode(title: '分类', content: '定义', summary: '说明')),
-        '分类\n\n定义\n\n说明');
+    expect(
+      knowledgeText(KnowledgeNode(title: '分类', content: '定义', summary: '说明')),
+      '分类\n\n定义\n\n说明',
+    );
   });
 
   test(
@@ -203,6 +287,7 @@ void main() {
       );
       final dataEntries =
           jsonDecode(sent['messages'][1]['content']) as Map<String, dynamic>;
+      expect(dataEntries.containsKey('userRequest'), isFalse);
       expect(dataEntries['sources'][0]['text'], input.content);
       final paper = PaperData(
         type: 'knowledge',
@@ -235,8 +320,10 @@ void main() {
         [input, nested],
         [],
         scope: scope,
+        request: '精简同级标题',
       );
       final payload = jsonDecode(sent['messages'][1]['content']) as Map;
+      expect(payload['userRequest'], '精简同级标题');
       expect(payload['scope'], destination.title);
       expect(payload['sources'].map((row) => row['currentParent']), [
         'root',

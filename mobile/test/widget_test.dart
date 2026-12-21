@@ -77,6 +77,37 @@ void main() {
     expect(paper.isVisible, isTrue);
   });
 
+  testWidgets('Revisiting a tab keeps its list and limits layout of long notes', (tester) async {
+    final file = File('${directory.path}/data.json');
+    final long = '笔记' * 20000;
+    final state = AppState(mobileViewMode: 'compact', papers: [
+      PaperData(id: 'memo', type: 'note', title: '会议记录', content: long),
+      PaperData(id: 'todo', title: '采购'),
+      PaperData(id: 'map', type: 'knowledge', title: '网络技术'),
+    ]);
+    await tester.runAsync(() => file.writeAsString(jsonEncode(state.toJson())));
+    await tester.pumpWidget(const PaperTodoApp());
+    await finishLoading(tester);
+    Future<void> switchTo(String tab) async {
+      await tester.tap(find.widgetWithText(Tab, tab));
+      await tester.pumpAndSettle();
+    }
+    await switchTo('便签');
+    final card = find.byKey(const ValueKey('compact-memo'));
+    final element = tester.element(card);
+    expect(find.text(long), findsNothing);
+    expect(find.text('笔记' * 120), findsOneWidget);
+    await switchTo('知识');
+    expect(find.text('网络技术'), findsOneWidget);
+    await switchTo('待办');
+    await switchTo('便签');
+    expect(tester.element(card), same(element));
+    await tester.tap(find.text('会议记录'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller?.text, long);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Compact mode searches paper content and opens a focused detail view', (tester) async {
     await tester.binding.setSurfaceSize(const Size(360, 720));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -155,6 +186,51 @@ void main() {
     await tester.tap(find.text('购买牛奶'));
     await tester.pumpAndSettle();
     expect(find.text('编辑待办内容'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Collapsing a parent also collapses its descendants in both views', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final file = File('${directory.path}/data.json');
+    await tester.runAsync(() => file.writeAsString(jsonEncode(AppState(
+      mobileViewMode: 'compact',
+      papers: [PaperData(id: 'map', type: 'knowledge', title: '学习笔记', knowledgeNodes: [
+        KnowledgeNode(id: 'a', title: '父节点', placement: 'manual'),
+        KnowledgeNode(id: 'b', parentId: 'a', title: '子节点', placement: 'manual'),
+        KnowledgeNode(id: 'c', parentId: 'b', title: '孙节点', placement: 'manual'),
+      ])],
+    ).toJson())));
+    await tester.pumpWidget(const PaperTodoApp());
+    await finishLoading(tester);
+    Future<void> tap(Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+    await tap(find.widgetWithText(Tab, '知识'));
+    await tester.tap(find.text('学习笔记'));
+    await finishLoading(tester);
+    await tester.pumpAndSettle();
+    await tap(find.text('父节点'));
+    await tap(find.text('子节点'));
+    expect(find.text('孙节点'), findsOneWidget);
+    await tap(find.byTooltip('折叠分支').first);
+    await tap(find.text('父节点'));
+    expect(find.text('子节点'), findsOneWidget);
+    expect(find.text('孙节点'), findsNothing);
+    await tap(find.text('子节点'));
+    expect(find.text('孙节点'), findsOneWidget);
+
+    await tap(find.byTooltip('导图'));
+    await tap(find.byTooltip('适应窗口'));
+    expect(find.text('孙节点'), findsOneWidget);
+    await tap(find.byTooltip('折叠分支').at(1));
+    expect(find.text('子节点'), findsNothing);
+    await tap(find.byTooltip('展开分支'));
+    expect(find.text('子节点'), findsOneWidget);
+    expect(find.text('孙节点'), findsNothing);
+    await tap(find.byTooltip('展开分支'));
+    expect(find.text('孙节点'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -273,8 +349,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'count++');
     await tester.pumpAndSettle(const Duration(milliseconds: 220));
-    expect(find.text('volatile 保证可见性'), findsOneWidget);
-    await tester.tap(find.text('volatile 保证可见性'));
+    expect(find.text('volatile 保证可见性'), findsNothing);
+    expect(find.text(original), findsOneWidget);
+    expect(find.textContaining('› volatile'), findsNothing);
+    await tester.tap(find.text(original));
     await tester.pumpAndSettle();
     expect(find.text(original), findsOneWidget);
     await tester.tap(find.byTooltip('导图'));

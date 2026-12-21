@@ -92,6 +92,26 @@ class PaperTodoApp extends StatelessWidget {
   }
 }
 
+// Retain visited viewports while ListView lazily builds their cards.
+class _PaperTab extends StatefulWidget {
+  const _PaperTab({required this.child});
+  final Widget child;
+
+  @override
+  State<_PaperTab> createState() => _PaperTabState();
+}
+
+class _PaperTabState extends State<_PaperTab> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return RepaintBoundary(child: widget.child);
+  }
+}
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -129,8 +149,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     CompanionService.listen(_consumeWidgetActions);
-    _tabController = TabController(length: 4, vsync: this);
-    _compactTabs = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 4, vsync: this, animationDuration: const Duration(milliseconds: 220));
+    _compactTabs = TabController(length: 3, vsync: this, animationDuration: const Duration(milliseconds: 220));
     _widgetNavigation.setMethodCallHandler((call) async {
       if (call.method == 'openPaper') await _openWidgetPaper();
     });
@@ -408,6 +428,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
   }
 
   Widget _buildOverview(bool isBookmarkMode, bool isCompact) {
+    final ordered = _state.orderedPapers;
+    final groups = <String, List<PaperData>>{};
+    for (final paper in ordered) {
+      (groups[paper.type] ??= []).add(paper);
+    }
     return Scaffold(
       backgroundColor: MiuixColors.background,
       appBar: AppBar(
@@ -515,10 +540,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
             child: TabBarView(
               controller: isCompact ? _compactTabs : _tabController,
               children: [
-                if (!isCompact) _buildContent(null),
-                _buildContent('todo'),
-                _buildContent('note'),
-                _buildContent('knowledge'),
+                if (!isCompact) _PaperTab(child: _buildContent(null, ordered)),
+                for (final type in const ['todo', 'note', 'knowledge'])
+                  _PaperTab(child: _buildContent(type, groups[type] ?? const [])),
               ],
             ),
           ),
@@ -551,12 +575,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     );
   }
 
-  Widget _buildContent(String? filterType) {
-    if (_state.mobileViewMode == 'compact') return _buildCompactList(filterType);
+  Widget _buildContent(String? filterType, List<PaperData> papers) {
+    if (_state.mobileViewMode == 'compact') return _buildCompactList(filterType, papers);
     if (_state.mobileViewMode == 'bookmark') {
-      return _buildPaperBookmarkView(filterType);
+      return _buildPaperBookmarkView(filterType, papers);
     } else {
-      return _buildPaperList(filterType);
+      return _buildPaperList(filterType, papers);
     }
   }
 
@@ -740,12 +764,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     );
   }
 
-  Widget _buildPaperBookmarkView(String? filterType) {
-    final papers = _state.orderedPapers.where((p) {
-      if (filterType != null && p.type != filterType) return false;
-      return true;
-    }).toList();
-
+  Widget _buildPaperBookmarkView(String? filterType, List<PaperData> papers) {
     if (papers.isEmpty) {
       return Center(
         child: Column(
@@ -846,12 +865,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     );
   }
 
-  Widget _buildPaperList(String? filterType) {
-    final papers = _state.orderedPapers.where((p) {
-      if (filterType != null && p.type != filterType) return false;
-      return true;
-    }).toList();
-
+  Widget _buildPaperList(String? filterType, List<PaperData> papers) {
     if (papers.isEmpty) {
       return Center(
         child: Column(
@@ -897,6 +911,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
   String _paperTitle(PaperData paper) =>
       paper.title.trim().isEmpty ? _paperTypeTitle(paper.type) : paper.title;
 
+  // Avoid shaping full documents just to paint a two-line card.
+  String _previewText(String value) =>
+      value.length <= 240 ? value : value.characters.take(240).toString();
+
   String _paperSummary(PaperData paper) {
     if (paper.type == 'knowledge') {
       if (paper.knowledgeNodes.isEmpty) return '（空知识纸片）';
@@ -941,11 +959,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
     );
   }
 
-  Widget _buildCompactList(String? filterType) {
+  final _cardDate = DateFormat('M月d日');
+
+  Widget _buildCompactList(String? filterType, List<PaperData> group) {
     final query = normalizeKnowledge(_paperSearch.text);
     bool matches(String value) => normalizeKnowledge(value).contains(query);
-    final papers = _state.orderedPapers.where((paper) {
-      if (paper.isDeleted || (filterType != null && paper.type != filterType)) return false;
+    final papers = group.where((paper) {
+      if (paper.isDeleted) return false;
       return query.isEmpty || matches(paper.title) || switch (paper.type) {
         'knowledge' => paper.knowledgeNodes.any((node) =>
           matches(node.title) || matches(node.content) || matches(node.summary)),
@@ -974,7 +994,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
             ? (pending.isEmpty ? '没有未完成待办' : pending.take(2).map((item) => item.text).join(' · '))
             : _paperSummary(paper);
         final date = paper.updatedAt > 0
-            ? DateFormat('M月d日').format(DateTime.fromMillisecondsSinceEpoch(paper.updatedAt))
+            ? _cardDate.format(DateTime.fromMillisecondsSinceEpoch(paper.updatedAt))
             : '';
         final metadata = [
           if (isTodo) '${pending.length} 项待办' else if (paper.type == 'knowledge')
@@ -1004,10 +1024,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(_paperTitle(paper), maxLines: 1, overflow: TextOverflow.ellipsis,
+                          Text(_previewText(_paperTitle(paper)), maxLines: 1, overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: MiuixColors.textPrimary)),
                           const SizedBox(height: 4),
-                          Text(summary, maxLines: 2, overflow: TextOverflow.ellipsis,
+                          Text(_previewText(summary), maxLines: 2, overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontSize: 14, height: 1.4, color: MiuixColors.textSecondary)),
                           const SizedBox(height: 8),
                           Text(metadata, style: const TextStyle(fontSize: 12, color: MiuixColors.textSecondary)),
@@ -1199,7 +1219,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
         late final Widget card;
         card = Card(child: ListTile(
           leading: const Icon(Icons.account_tree_outlined, color: MiuixColors.primary),
-          title: Text(_paperTitle(paper), maxLines: 1, overflow: TextOverflow.ellipsis),
+          title: Text(_previewText(_paperTitle(paper)), maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(_paperSummary(paper), maxLines: 2, overflow: TextOverflow.ellipsis),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => _openCompactPaper(paper, cardContext, card),
@@ -1241,7 +1261,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                 Expanded(
                   child: InkWell(
                     onTap: () => _renamePaper(paper),
-                    child: Text(_paperTitle(paper), maxLines: 1, overflow: TextOverflow.ellipsis,
+                    child: Text(_previewText(_paperTitle(paper)), maxLines: 1, overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5, color: MiuixColors.textPrimary)),
                   ),
                 ),

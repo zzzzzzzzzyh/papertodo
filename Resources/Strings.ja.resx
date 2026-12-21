@@ -944,6 +944,7 @@ YaHei または DengXian を選ぶと、UI、トレイ、カプセル、ToDo、�
   <data name="KnowledgeOpModify" xml:space="preserve"><value>変更</value></data>
   <data name="KnowledgeOpMerge" xml:space="preserve"><value>統合（元のノードを置換）</value></data>
   <data name="KnowledgeOpSplit" xml:space="preserve"><value>分割（元のノードを置換）</value></data>
+  <data name="KnowledgeOrganizationRequest" xml:space="preserve"><value>整理の要望（任意）例：ネットワーク技術を一つの項目にまとめる</value></data>
   <data name="KnowledgePendingScope" xml:space="preserve"><value>整理待ち</value></data>
   <data name="KnowledgeOpMove" xml:space="preserve"><value>移動</value></data>
   <data name="KnowledgeServiceRejected" xml:space="preserve"><value>サービスがリクエストを拒否しました。モデルとサービス設定を確認してください。</value></data>

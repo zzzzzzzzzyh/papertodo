@@ -944,6 +944,7 @@ YaHei 또는 DengXian을 선택하면 UI, 트레이, 캡슐, 할 일, 노트 본
   <data name="KnowledgeOpModify" xml:space="preserve"><value>수정</value></data>
   <data name="KnowledgeOpMerge" xml:space="preserve"><value>병합 (원본 노드 교체)</value></data>
   <data name="KnowledgeOpSplit" xml:space="preserve"><value>분할 (원본 노드 교체)</value></data>
+  <data name="KnowledgeOrganizationRequest" xml:space="preserve"><value>정리 요청 사항(선택) 예: 네트워크 기술을 한 노드로 묶기</value></data>
   <data name="KnowledgePendingScope" xml:space="preserve"><value>정리 대기</value></data>
   <data name="KnowledgeOpMove" xml:space="preserve"><value>이동</value></data>
   <data name="KnowledgeServiceRejected" xml:space="preserve"><value>서비스가 요청을 거부했습니다. 모델과 서비스 설정을 확인하세요.</value></data>

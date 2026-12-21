@@ -1120,6 +1120,7 @@ When no system font is selected, papertodo.ttf or papertodo.otf in the app folde
   <data name="KnowledgeOpModify" xml:space="preserve"><value>Edit</value></data>
   <data name="KnowledgeOpMerge" xml:space="preserve"><value>Merge (replace source nodes)</value></data>
   <data name="KnowledgeOpSplit" xml:space="preserve"><value>Split (replace source node)</value></data>
+  <data name="KnowledgeOrganizationRequest" xml:space="preserve"><value>Optional instructions, e.g. group networking under one node</value></data>
   <data name="KnowledgePendingScope" xml:space="preserve"><value>Pending</value></data>
   <data name="KnowledgeOpMove" xml:space="preserve"><value>Move</value></data>
   <data name="KnowledgeServiceRejected" xml:space="preserve"><value>The service rejected the request. Check the model and service settings.</value></data>

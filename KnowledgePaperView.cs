@@ -484,16 +484,28 @@ internal sealed partial class KnowledgePaperView : Grid
         if (_state.Mode == "map") _map?.Center(id);
     }
 
+    private void ToggleBranch(HashSet<string> collapsed, string id, string pendingId)
+    {
+        if (collapsed.Remove(id)) return;
+        collapsed.Add(id);
+        var roots = id == pendingId ? _tree.PendingNodes :
+            _tree.Nodes.TryGetValue(id, out var node) ? new[] { node } : Array.Empty<KnowledgeNode>();
+        foreach (var branch in roots)
+            foreach (var descendant in _tree.Branch(branch))
+                if (_tree.Children(descendant.Id).Count > 0)
+                    collapsed.Add(descendant.Id);
+    }
+
     private void Toggle(string id)
     {
-        if (!_state.Collapsed.Add(id)) _state.Collapsed.Remove(id);
+        ToggleBranch(_state.Collapsed, id, "");
         ScheduleViewSave();
         DrawBody();
     }
 
     private void ToggleMapNode(string id)
     {
-        if (!_state.MapCollapsed.Add(id)) _state.MapCollapsed.Remove(id);
+        ToggleBranch(_state.MapCollapsed, id, "\0");
         ScheduleViewSave();
         DrawBody();
     }

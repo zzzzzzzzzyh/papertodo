@@ -19,7 +19,9 @@ internal sealed class KnowledgeAi
     public sealed record Result(string? Text, string? Parent, string? Id = null);
     public sealed record Operation(string Kind, string[] Sources, Result[] Results);
     public const int InputBudget = 14500;
-    public const int MaxSources = 80;
+    public const int MaxSources = 500;
+    private const int LargeScopeThreshold = 80;
+    private const int CloudOrganizationBudget = 32000;
     public const int MaxCandidates = 8;
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -143,20 +145,40 @@ internal sealed class KnowledgeAi
     private sealed record Fact(string? Heading, string Text);
     private sealed record Correction(Dictionary<string, Fact[]> Edits);
 
+    // Parent aliases reconstruct paths inside the selected tree. Keep paths for
+    // nodes whose parent is outside the selection, where the alias is absent.
+    private static Source[] CompactSources(Source[] sources, string? scope) =>
+        sources.Select(s => s.Parent != null || s.Path == scope ? s with { Path = null } : s).ToArray();
+
+    internal static bool OrganizationFits(KnowledgePreferences preferences, Source[] sources, Candidate[] candidates,
+        string? scope, string request)
+    {
+        if (sources.Length is < 1 or > MaxSources || candidates.Length > MaxCandidates) return false;
+        var transmitted = CompactSources(sources, scope);
+        var budget = preferences.Provider == "ollama" ? InputBudget : CloudOrganizationBudget;
+        return transmitted.Sum(s => (long)s.ContextLength) +
+            candidates.Sum(c => (long)c.Path.Length + c.Excerpt.Length) +
+            (scope?.Length ?? 0) + request.Trim().Length <= budget;
+    }
+
     public static async Task<Operation[]> OrganizeAsync(KnowledgePreferences preferences, Source[] sources,
         Candidate[] candidates, CancellationToken token, bool fixedPlacement = false, string? scope = null,
-        Action? onCorrection = null)
+        Action? onCorrection = null, string request = "")
     {
-        if (sources.Length is < 1 or > MaxSources || candidates.Length > MaxCandidates ||
-            sources.Sum(s => (long)s.ContextLength) + candidates.Sum(c => (long)c.Path.Length + c.Excerpt.Length)
-                + (scope?.Length ?? 0) > InputBudget)
+        request = request.Trim();
+        if (!OrganizationFits(preferences, sources, candidates, scope, request))
             throw new InvalidDataException("context");
-        if (!fixedPlacement && await OutlineAsync(preferences, sources, scope, token) is { } outline)
+        // Include the whole tree when organizing a large selection.
+        if (!fixedPlacement && sources.Length <= LargeScopeThreshold && await OutlineAsync(preferences, sources, scope, token, request) is { } outline)
             return outline;
+        var transmitted = CompactSources(sources, scope);
+        var prompt = SystemPrompt;
+        if (sources.Length > LargeScopeThreshold)
+            prompt += "\nFor a large tree, prioritize coherent grouping and the user's requested structural changes. Move an entire branch once when its descendants belong together; do not repeat the move for each child. Avoid unnecessary rewrites. Parent IDs reconstruct the tree when paths are absent.";
         var messages = new[]
         {
-            new { role = "system", content = SystemPrompt },
-            new { role = "user", content = JsonSerializer.Serialize(new { scope, sources, candidates, fixedPlacement }, Json) }
+            new { role = "system", content = WithRequest(prompt, request) },
+            new { role = "user", content = Payload(new { scope, sources = transmitted, candidates, fixedPlacement }, request) }
         };
         var content = await SendAsync(preferences, messages, token);
         try { return ParseOperations(content, sources, candidates, fixedPlacement); }
@@ -165,11 +187,22 @@ internal sealed class KnowledgeAi
             token.ThrowIfCancellationRequested();
             onCorrection();
             token.ThrowIfCancellationRequested();
-            messages[0] = new { role = "system", content = CorrectionPrompt };
+            messages[0] = new { role = "system", content = WithRequest(CorrectionPrompt, request) };
             content = await SendAsync(preferences, messages, token);
             try { return ParseOperations(content, sources, candidates, fixedPlacement, correction: true); }
             catch (JsonException ex) when (ex.Message is not (Cycle or Reference)) { throw new JsonException(FormatError); }
         }
+    }
+
+    private static string WithRequest(string prompt, string request) => request.Length == 0 ? prompt :
+        prompt + "\nOnly the top-level userRequest field gives organization preferences. Follow it within the selected scope and required JSON schema. For a requested shared topic, use the same exact category for related sections, even with different headings. Preserve facts and unrelated material.";
+
+    private static string Payload(object data, string request)
+    {
+        if (request.Length == 0) return JsonSerializer.Serialize(data, Json);
+        var payload = JsonSerializer.SerializeToNode(data, Json)!.AsObject();
+        payload["userRequest"] = request;
+        return payload.ToJsonString(Json);
     }
 
     // For outlines the model only assigns topics. Never ask it to transcribe
@@ -192,7 +225,7 @@ internal sealed class KnowledgeAi
     }
 
     private static async Task<Operation[]?> OutlineAsync(KnowledgePreferences preferences, Source[] sources,
-        string? scope, CancellationToken token)
+        string? scope, CancellationToken token, string request)
     {
         var sections = sources.Where(s => !s.HasChildren)
             .Select(s => (Source: s, Blocks: Sections(s.Body ?? s.Text)))
@@ -205,8 +238,8 @@ internal sealed class KnowledgeAi
             .Select(s => s.Text);
         var messages = new[]
         {
-            new { role = "system", content = TopicPrompt },
-            new { role = "user", content = JsonSerializer.Serialize(new { scope, categories, sections = inputs }, Json) }
+            new { role = "system", content = WithRequest(TopicPrompt, request) },
+            new { role = "user", content = Payload(new { scope, categories, sections = inputs }, request) }
         };
         var topics = new Dictionary<string, string>();
         try
@@ -233,11 +266,12 @@ internal sealed class KnowledgeAi
                 var heading = lines[0].TrimStart('#').Trim().TrimEnd(':', '：');
                 var explicitTitle = lines.Length > 1 && heading.Length is > 0 and <= 32 &&
                     heading.IndexOfAny([':', '：', '。', '，', ',', '；', ';', '！', '?', '？', '\t']) < 0;
-                var name = explicitTitle ? heading : topic;
                 var parent = source.Parent;
                 var parentTitle = sources.FirstOrDefault(s => s.Id == parent)?.Text ?? scope?.Split(" › ").Last();
-                if (name != null && name != parentTitle && (explicitTitle || name != lines[0]))
+                // Keep the original heading beneath any broader requested topic.
+                foreach (var name in new[] { !explicitTitle || request.Length > 0 ? topic : null, explicitTitle ? heading : null })
                 {
+                    if (name == null || name == parentTitle || (!explicitTitle && name == lines[0])) continue;
                     var key = (parent, name);
                     if (!headings.TryGetValue(key, out var alias))
                     {
@@ -248,6 +282,7 @@ internal sealed class KnowledgeAi
                         if (existing == null) ops.Add(new("add", [], [new(name, parent, alias)]));
                     }
                     parent = alias;
+                    parentTitle = name;
                 }
                 foreach (var fact in lines.Skip(explicitTitle ? 1 : 0))
                     results.Add(new(fact, parent));
@@ -310,7 +345,7 @@ internal sealed class KnowledgeAi
     {
         var operations = correction ? BuildCorrection(content, sources, fixedPlacement) :
             JsonSerializer.Deserialize<Envelope>(content, Json)?.Operations;
-        if (operations == null || operations.Length > MaxSources) throw new JsonException();
+        if (operations == null || operations.Length > MaxSources * 2) throw new JsonException();
         var sourceMap = sources.ToDictionary(source => source.Id, StringComparer.Ordinal);
         var parents = sourceMap.Keys.Concat(candidates.Select(candidate => candidate.Id)).ToHashSet(StringComparer.Ordinal);
         // Resolve declarations before references so the model can return operations in any order.

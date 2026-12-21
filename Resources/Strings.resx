@@ -1134,6 +1134,7 @@
   <data name="KnowledgeOpModify" xml:space="preserve"><value>修改</value></data>
   <data name="KnowledgeOpMerge" xml:space="preserve"><value>合并（替换原节点）</value></data>
   <data name="KnowledgeOpSplit" xml:space="preserve"><value>拆分（替换原节点）</value></data>
+  <data name="KnowledgeOrganizationRequest" xml:space="preserve"><value>整理要求（可选），例如将网络技术整合为一个大节点</value></data>
   <data name="KnowledgePendingScope" xml:space="preserve"><value>待整理</value></data>
   <data name="KnowledgeOpMove" xml:space="preserve"><value>移动</value></data>
   <data name="KnowledgeServiceRejected" xml:space="preserve"><value>整理服务拒绝了请求，请检查模型和服务设置。</value></data>

@@ -5,6 +5,14 @@ import 'package:flutter/material.dart';
 import 'knowledge_tree.dart';
 import 'models.dart';
 
+String knowledgeMapVirtualId(KnowledgeTree tree, String prefix) {
+  var value = prefix;
+  while (tree.byId.containsKey(value)) {
+    value += '\u0000';
+  }
+  return value;
+}
+
 class KnowledgeMapGeometry {
   final Map<String, Rect> boxes;
   final List<(String, String)> lines;
@@ -195,19 +203,12 @@ class _KnowledgeMapState extends State<KnowledgeMap> {
     widget.toggle(id);
   }
 
-  String _virtualId(String prefix) {
-    var value = prefix;
-    while (widget.tree.byId.containsKey(value)) {
-      value += '\u0000';
-    }
-    return value;
-  }
-
   @override
   void didUpdateWidget(KnowledgeMap oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.branch != widget.branch) {
-      _requestedNode = widget.branch ?? _virtualId('\u0001');
+      _requestedNode =
+          widget.branch ?? knowledgeMapVirtualId(widget.tree, '\u0001');
     } else if (oldWidget.tree != widget.tree &&
         oldWidget.selected != widget.selected) {
       _requestedNode = widget.selected;
@@ -247,8 +248,8 @@ class _KnowledgeMapState extends State<KnowledgeMap> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final paperRoot = _virtualId('\u0001');
-    final pendingRoot = _virtualId('\u0002');
+    final paperRoot = knowledgeMapVirtualId(widget.tree, '\u0001');
+    final pendingRoot = knowledgeMapVirtualId(widget.tree, '\u0002');
     final root = widget.branch ?? paperRoot;
     final nodes = widget.tree.byId;
     final pending = widget.tree.pending;
